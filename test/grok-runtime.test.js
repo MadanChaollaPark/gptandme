@@ -402,35 +402,18 @@ describe('Grok current runtime contract', () => {
   });
 
   describe('DOM and provider configuration', () => {
-    it('declares Grok network fallback and current stable composer contracts', () => {
+    it('declares Grok request-based counting without a DOM fallback', () => {
       const config = SITES['grok.com'];
-
       assert.ok(config, 'grok.com must have a site configuration');
       assert.equal(config.provider, 'grok');
       assert.equal(providerForHost('grok.com'), 'grok');
       assert.equal(config.countViaPageNetwork, true);
-      assert.equal(config.domFallback, true);
+      assert.notEqual(config.domFallback, true);
       assert.ok(config.hosts.includes('grok.com'));
-      assert.ok(
-        config.sendButtons.includes('button[data-testid="chat-submit"]'),
-        'use Grok\'s stable chat-submit test id before generic submit selectors'
-      );
-      assert.ok(
-        config.sendButtons.includes('button[aria-label="Submit"][type="submit"]'),
-        'retain the accessible Submit selector as a fallback'
-      );
-      assert.ok(
-        config.composerInputs.some((selector) => (
-          selector.includes('[contenteditable="true"]')
-          && selector.includes('[role="textbox"]')
-          && selector.includes('[aria-label="Ask Grok anything"]')
-        )),
-        'target the visible Grok textbox instead of its auxiliary textarea'
-      );
     });
 
-    it('counts the current live-like Grok composer despite its auxiliary textarea', () => {
-      const harness = createContentScriptHarness({ hostname: 'grok.com' });
+    it('counts the observed Grok request rather than its composer actions', () => {
+      const harness = createContentScriptHarness({ hostname: 'grok.com', deferTimers: true });
       const form = new TestElement('form');
       const queryBar = new TestElement('div', { class: 'query-bar' });
       const editor = new TestElement('div', {
@@ -459,11 +442,19 @@ describe('Grok current runtime contract', () => {
         target: editor,
       });
 
+      harness.dispatch('click', { target: submit });
+      harness.runTimers();
+      assert.deepEqual(harness.messages, []);
+      harness.emitWindowEvent('__gptandme_send', {
+        detail: { provider: 'grok', eventId: 'grok:observed-request', model: 'grok-test' },
+      });
+      harness.runTimers();
       assert.equal(harness.messages.length, 1);
       const [message] = plain(harness.messages);
       assert.equal(message.provider, 'grok');
       assert.equal(message.site, 'grok.com');
-      assert.equal(message.reason, 'grok-dom-fallback');
+      assert.equal(message.reason, 'grok-network');
+      assert.equal(message.eventId, 'grok:observed-request');
       assert.doesNotMatch(JSON.stringify(message), /private fixture prompt/);
     });
 

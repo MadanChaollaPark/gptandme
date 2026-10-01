@@ -118,7 +118,6 @@ describe('background provider/model persistence', () => {
       ['gemini.google.com', 2, 'gemini:dom-1', 'unknown', 'dom-event'],
       ['perplexity.ai', 3, 'perplexity:network-1', 'sonar-pro', 'perplexity-network'],
       ['grok.com', 4, 'grok:network-1', 'grok-4', 'grok-network'],
-      ['chatgpt.com', 5, 'chatgpt:dom-1', 'gpt-5.5', 'chatgpt-dom-fallback'],
     ];
 
     for (const [host, tabId, eventId, model, reason] of fixtures) {
@@ -138,12 +137,10 @@ describe('background provider/model persistence', () => {
     assert.equal(env.storage.byModel[day].unknown, 1);
     assert.equal(env.storage.byModel[day]['sonar-pro'], 1);
     assert.equal(env.storage.byModel[day]['grok-4'], 1);
-    assert.equal(env.storage.byModel[day]['gpt-5.5'], 1);
     assert.equal(env.storage.byProviderModel[day].claude['sonnet-5-medium'], 1);
     assert.equal(env.storage.byProviderModel[day].gemini.unknown, 1);
     assert.equal(env.storage.byProviderModel[day].perplexity['sonar-pro'], 1);
     assert.equal(env.storage.byProviderModel[day].grok['grok-4'], 1);
-    assert.equal(env.storage.byProviderModel[day].chatgpt['gpt-5.5'], 1);
   });
 
   it('attributes and acknowledges Grok ticks from the sender tab with stable dedupe', async () => {

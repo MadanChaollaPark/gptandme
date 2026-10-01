@@ -35,122 +35,67 @@ function composer(options = {}) {
   return { input, send };
 }
 
-describe('content send gating', () => {
-  it('delays the ChatGPT DOM fallback so network attribution can arrive first', () => {
-    const harness = createContentScriptHarness({
-      deferTimers: true,
-      hostname: 'chatgpt.com',
+describe('request-based providers', () => {
+  for (const [provider, hostname] of [['chatgpt', 'chatgpt.com'], ['claude', 'claude.ai'], ['perplexity', 'www.perplexity.ai'], ['grok', 'grok.com']]) {
+    it(`${provider} never counts a composer click or Enter as a speculative send`, () => {
+      const harness = createContentScriptHarness({ hostname, deferTimers: true });
+      const { input, send } = composer();
+      harness.dispatch('keydown', fakeEnterEvent(input));
+      harness.dispatch('click', { target: send });
+      harness.runTimers();
+      assert.deepEqual(harness.messages, []);
     });
-    const { input } = composer();
+  }
 
-    harness.dispatch('keydown', fakeEnterEvent(input));
-    assert.equal(harness.messages.length, 0);
-
-    harness.runTimers();
-    assert.equal(harness.messages.length, 1);
-    assert.equal(harness.messages[0].reason, 'chatgpt-dom-fallback');
-  });
-
-  it('canonicalizes the current Claude DOM model selector for fallback persistence', () => {
-    const harness = createContentScriptHarness({ hostname: 'claude.ai' });
-    const modelSelector = new TestElement('button', {
-      'aria-label': 'Model: Sonnet 5 Medium',
-      'data-testid': 'model-selector-dropdown',
+  for (const networkFirst of [true, false]) {
+    it(`counts a recognized request once with networkFirst=${networkFirst}`, () => {
+      const harness = createContentScriptHarness({ hostname: 'claude.ai', deferTimers: true });
+      const { input } = composer();
+      const sendNetwork = () => harness.emitWindowEvent('__gptandme_send', {
+        detail: { provider: 'claude', eventId: 'network-id', model: 'Claude Sonnet' },
+      });
+      if (networkFirst) sendNetwork();
+      harness.dispatch('keydown', fakeEnterEvent(input));
+      harness.runTimers();
+      harness.setNow(5 * 60 * 1000);
+      if (!networkFirst) sendNetwork();
+      assert.equal(harness.messages.length, 1);
+      assert.equal(harness.messages[0].reason, 'claude-network');
+      assert.equal(harness.messages[0].model, 'claude-sonnet');
     });
-    harness.document.body.append(modelSelector);
-    const { input } = composer();
+  }
+});
 
-    harness.dispatch('keydown', fakeEnterEvent(input));
-
-    assert.equal(harness.messages.length, 1);
-    assert.equal(harness.messages[0].model, 'sonnet-5-medium');
-  });
-
-  it('canonicalizes an authoritative provider network model and cancels its DOM fallback', () => {
-    const harness = createContentScriptHarness({
-      deferTimers: true,
-      hostname: 'claude.ai',
-    });
-    const { input } = composer();
-    harness.dispatch('keydown', fakeEnterEvent(input));
-
-    harness.emitWindowEvent('__gptandme_send', {
-      detail: {
-        eventId: 'claude:network-1',
-        model: 'Claude Sonnet 5 Medium',
-        provider: 'claude',
-      },
-    });
-    harness.runTimers();
-
-    assert.equal(harness.messages.length, 1);
-    assert.equal(harness.messages[0].model, 'claude-sonnet-5-medium');
-    assert.equal(harness.messages[0].reason, 'claude-network');
-  });
-
-  it('ticks for Enter from a composer with an active send button', () => {
-    const harness = createContentScriptHarness({
-      hostname: 'claude.ai',
-      pathname: '/chat/test-thread',
-    });
-    const { input } = composer();
-
-    harness.dispatch('keydown', fakeEnterEvent(input));
-
-    assert.equal(harness.messages.length, 1);
-    const [message] = JSON.parse(JSON.stringify(harness.messages));
-    assert.equal(message.type, 'tick');
-    assert.equal(message.model, 'unknown');
-    assert.equal(message.provider, 'claude');
-    assert.equal(message.site, 'claude.ai');
-    assert.equal(message.reason, 'claude-dom-fallback');
-    assert.match(message.sessionId, /^claude:page-/);
-    assert.match(message.eventId, /^claude:page-.*:send-1$/);
-    assert.doesNotMatch(message.sessionId, /test-thread|\/chat\//);
-  });
-
-  it('does not tick when the send button is disabled', () => {
-    const harness = createContentScriptHarness();
-    const { input, send } = composer({ sendOptions: { disabled: true } });
-
+describe('Gemini composer counting', () => {
+  it('counts an active composer Enter and dedupes its corresponding click', () => {
+    const harness = createContentScriptHarness({ hostname: 'gemini.google.com' });
+    const { input, send } = composer();
     harness.dispatch('keydown', fakeEnterEvent(input));
     harness.dispatch('click', { target: send });
+    assert.equal(harness.messages.length, 1);
+    assert.equal(harness.messages[0].provider, 'gemini');
+    assert.equal(harness.messages[0].reason, 'dom-event');
+  });
 
+  for (const options of [
+    { sendOptions: { disabled: true } },
+    { busyAttributes: { 'aria-label': 'Stop generating' } },
+    { inputText: '' },
+  ]) {
+    it(`ignores an unavailable composer: ${JSON.stringify(options)}`, () => {
+      const harness = createContentScriptHarness({ hostname: 'gemini.google.com' });
+      const { input, send } = composer(options);
+      harness.dispatch('keydown', fakeEnterEvent(input));
+      harness.dispatch('click', { target: send });
+      assert.deepEqual(harness.messages, []);
+    });
+  }
+
+  it('ignores Shift+Enter and Enter outside the composer', () => {
+    const harness = createContentScriptHarness({ hostname: 'gemini.google.com' });
+    const { input } = composer();
+    harness.dispatch('keydown', fakeEnterEvent(input, { shiftKey: true }));
+    harness.dispatch('keydown', fakeEnterEvent(new TestElement('div')));
     assert.deepEqual(harness.messages, []);
-  });
-
-  it('does not tick while the composer shows a stop control', () => {
-    const harness = createContentScriptHarness();
-    const { input, send } = composer({
-      busyAttributes: { 'aria-label': 'Stop generating' },
-    });
-
-    harness.dispatch('keydown', fakeEnterEvent(input));
-    harness.dispatch('click', { target: send });
-
-    assert.deepEqual(harness.messages, []);
-  });
-
-  it('ignores Enter outside a composer even if the key would otherwise count', () => {
-    const harness = createContentScriptHarness();
-    const outsideComposer = new TestElement('div');
-
-    harness.dispatch('keydown', fakeEnterEvent(outsideComposer));
-
-    assert.deepEqual(harness.messages, []);
-  });
-
-  it('throttles repeated DOM events inside the content-script window', () => {
-    const harness = createContentScriptHarness();
-    const { send } = composer();
-
-    harness.setNow(1000);
-    harness.dispatch('click', { target: send });
-    harness.setNow(1200);
-    harness.dispatch('click', { target: send });
-    harness.setNow(1501);
-    harness.dispatch('click', { target: send });
-
-    assert.equal(harness.messages.length, 2);
   });
 });

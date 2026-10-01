@@ -363,48 +363,9 @@ function createContentScriptHarness(options = {}) {
 }
 
 function createPopupScriptHarness(storageData = {}, options = {}) {
-  const document = createTestDocument([
-    'today',
-    'week',
-    'month',
-    'last24',
-    'streak',
-    'total',
-    'cost',
-    'costNote',
-    'sessions',
-    'modelSection',
-    'modelBreakdown',
-    'providerSection',
-    'providerBreakdown',
-    'thinkingSection',
-    'thinkingTodayTotal',
-    'thinkingTodayAverage',
-    'thinkingTodayTimed',
-    'thinkingAllTimeTotal',
-    'thinkingAllTimeAverage',
-    'thinkingAllTimeTimed',
-    'thinkingModelRows',
-    'thinkingNote',
-    'sparkline',
-    'statusValue',
-    'currentSite',
-    'pageCounterToggle',
-    'grokAccessToggle',
-    'grokAccessState',
-    'version',
-    'lastCounted',
-    'lastReason',
-    'importCsv',
-    'importCsvInput',
-    'importStatus',
-    'resetToday',
-    'resetAll',
-    'downloadCsv',
-    'downloadJson',
-    'restoreJson',
-    'restoreJsonInput',
-  ]);
+  const markup = fs.readFileSync(path.join(__dirname, '..', 'popup.html'), 'utf8');
+  const document = createTestDocument([...markup.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));
+  const storageChangeListeners = [];
   const objectUrls = new Map();
   const revokedUrls = [];
   const sets = [];
@@ -507,24 +468,30 @@ function createPopupScriptHarness(storageData = {}, options = {}) {
       storage: {
         local: {
           get(defaults, callback) {
-            callback({ ...defaults, ...storageData });
+            if (options.storageReadError) sandbox.chrome.runtime.lastError = { message: options.storageReadError };
+            callback(options.storageReadError ? undefined : { ...defaults, ...storageData });
+            delete sandbox.chrome.runtime.lastError;
           },
           set(data, callback) {
-            Object.assign(storageData, data);
-            sets.push(data);
+            if (options.storageWriteError) sandbox.chrome.runtime.lastError = { message: options.storageWriteError };
+            else { Object.assign(storageData, data); sets.push(data); }
             callback?.();
+            delete sandbox.chrome.runtime.lastError;
           },
         },
         onChanged: {
-          addListener() {},
+          addListener(callback) { storageChangeListeners.push(callback); },
         },
       },
       tabs: {
+        sendMessage(tabId, message, callback) {
+          callback(Object.hasOwn(options, 'contentStatus') ? options.contentStatus : { ok: true, version: 'test-version' });
+        },
         query(query, callback) {
           const url = Object.hasOwn(storageData, 'activeTabUrl')
             ? storageData.activeTabUrl
             : 'https://chatgpt.com/';
-          callback([{ url }]);
+          callback([{ id: 1, url }]);
         },
       },
     },
@@ -540,6 +507,12 @@ function createPopupScriptHarness(storageData = {}, options = {}) {
     confirmationMessages,
     permissionRequests,
     sets,
+    emitStorageChange(data) {
+      const changes = {};
+      for (const [key, value] of Object.entries(data)) changes[key] = { newValue: value, oldValue: storageData[key] };
+      Object.assign(storageData, data);
+      storageChangeListeners.forEach(callback => callback(changes, 'local'));
+    },
     fireDOMContentLoaded() {
       document.dispatch('DOMContentLoaded');
     },

@@ -3,61 +3,56 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>GPTandME</title>
+    <title>GPTandME — your prompt counter</title>
     <style>
-      :root {
-        color-scheme: light;
-        --bg: #ffffff;
-        --text: #172026;
-        --muted: #5f6b76;
-        --border: #d8dee4;
-        --link: #1d4ed8;
-      }
-      body {
-        background: var(--bg);
-        color: var(--text);
-        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-        line-height: 1.6;
-        margin: 40px auto;
-        max-width: 720px;
-        padding: 0 20px;
-      }
-      a { color: var(--link); }
-      h1 { font-size: 28px; margin-bottom: 8px; }
-      h2 { border-top: 1px solid var(--border); font-size: 18px; margin-top: 28px; padding-top: 20px; }
+      :root { color-scheme: light dark; --bg: #f8faf9; --surface: #ffffff; --text: #182820; --muted: #5c6d63; --border: #d9e3dc; --link: #18724b; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #121a16; --surface: #19231d; --text: #e3ede6; --muted: #a5b6aa; --border: #334338; --link: #82d4a8; } }
+      * { box-sizing: border-box; }
+      body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; line-height: 1.65; margin: 48px auto; max-width: 760px; padding: 0 24px; }
+      a { color: var(--link); text-underline-offset: 3px; }
+      a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
+      h1 { font-size: 32px; letter-spacing: -.04em; line-height: 1.15; margin-bottom: 12px; }
+      h2 { border-top: 1px solid var(--border); font-size: 19px; margin-top: 30px; padding-top: 22px; }
       p, li { font-size: 15px; }
+      li + li { margin-top: 7px; }
+      code { font-size: .9em; overflow-wrap: anywhere; }
       .muted { color: var(--muted); }
-      nav { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 18px; }
+      .note { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; }
+      nav { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
+      footer { border-top: 1px solid var(--border); margin-top: 32px; padding-top: 18px; }
     </style>
   </head>
   <body>
-    <h1>GPTandME</h1>
-    <p class="muted">A local prompt counter for supported AI chat websites.</p>
-    <p class="muted">Documentation for version 1.5.0.</p>
-    <nav>
-      <a href="https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb">Install from the Chrome Web Store</a>
-      <a href="./privacy.html">Privacy Policy</a>
-      <a href="./support.html">Support</a>
-    </nav>
-
-    <h2>What It Does</h2>
-    <p>GPTandME counts prompts you send on supported AI chat websites, shows the combined daily count in the toolbar badge and combined plus per-service usage totals in the popup, and stores the data locally in Chrome storage on your device.</p>
-
-    <h2>Features</h2>
-    <ul>
-      <li>Counts user-sent prompts on supported AI chat websites.</li>
-      <li>Shows today, week, month, last 24 hours, streak, total, sessions, and model breakdown when available.</li>
-      <li>Shows today's and all-time counts for ChatGPT, Claude, Gemini, Perplexity, and Grok.</li>
-      <li>Shows ChatGPT-only average and total thinking time when ChatGPT exposes finalized provider-reported timing for new responses after a user send.</li>
-      <li>Includes an optional in-page counter for today's count.</li>
-      <li>Downloads and restores complete JSON backups, including timing aggregates when present.</li>
-      <li>Exports <code>date,provider,model,count</code> CSV usage files for prompt counts only and continues to import legacy GPTandME CSV files by merging their counts.</li>
-      <li>Provides reset controls for today's count or all stored counts.</li>
-    </ul>
-
-    <h2>Supported Services</h2>
-    <p>Supported services currently include the HTTPS browser chat sites for ChatGPT, Claude, Gemini, Perplexity, and Grok. Grok counting is optional and begins only after you enable access to grok.com in the popup. Service counts, model labels when available, ChatGPT provider-reported timing aggregates, and other usage summaries stay on your device. GPTandME does not store prompt text, response text, raw thinking labels, raw timing samples, or a page's full URL path.</p>
-    <p>Thinking-time reporting is ChatGPT-only in version 1.5.0. It applies only to new responses observed after you send a prompt, only when ChatGPT exposes a finalized provider-reported timing label, and it does not backfill historical conversations or treat untimed prompts as zero-duration responses.</p>
-    <p>GPTandME is browser-only. It does not count Claude Code, native desktop apps, command-line tools, or direct provider API usage outside the supported browser chat sites, and it cannot be enabled in Chrome Incognito mode. GPTandME is an independent tool and is not affiliated with, endorsed by, or sponsored by those services or their owners.</p>
+    <header>
+      <h1>GPTandME</h1>
+      <p class="muted">A simple, local prompt counter for your AI chats.</p>
+      <nav aria-label="Main navigation">
+        <a href="https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb">Chrome Web Store</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./support.html">Support</a>
+      </nav>
+    </header>
+    <main>
+      <p class="note">Documentation for source version 1.6.0. A local build does not confirm that this version is published in the Chrome Web Store.</p>
+      <h2>Your day, at a glance</h2>
+      <p>GPTandME counts prompts you send on supported browser chat sites. Open the popup to see today's total, your week and month, and your all-time history. A seven-day chart makes your recent activity easy to read, and a service breakdown shows where your prompts went.</p>
+      <ul>
+        <li>Today's count in the toolbar badge and an optional in-page counter.</li>
+        <li>Today, calendar week, calendar month, and all-time prompt totals.</li>
+        <li>A seven-day chart and today/all-time counts by service.</li>
+        <li>Settings, diagnostics, and data controls tucked into expandable sections.</li>
+        <li>Complete JSON backup/restore and dated-count CSV export/import.</li>
+      </ul>
+      <h2>A more focused counter</h2>
+      <p>Version 1.6.0 removes API cost estimates, thinking-time displays, and the session, streak, last-24-hours, and model-breakdown panels. The updated page script no longer captures thinking time. Existing counts and legacy timing, model, hourly, and session data remain in JSON backups. Reload already-open chat tabs after updating.</p>
+      <h2>Supported services</h2>
+      <p>Count prompts on ChatGPT, Claude, Gemini, Perplexity, and optionally Grok. Turn on Grok access in settings and reload existing Grok tabs to start counting there. Chrome/Chromium 111 or newer is required.</p>
+      <p>Only new sends are counted; historical conversations are not backfilled. GPTandME does not count Claude Code, native desktop apps, command-line tools, direct provider API clients, or Chrome Incognito activity.</p>
+      <p>ChatGPT, Claude, Perplexity, and Grok counts come from recognized outgoing user-send requests; Gemini uses send activity in its primary page composer. Counts record submissions, not successful responses. Detection can miss sends when a provider changes its request endpoint or composer, and an extension update may be needed.</p>
+      <h2>Your history stays with you</h2>
+      <p>GPTandME needs no account and sends no usage data to a server. Counts, settings, and diagnostics stay in your browser. It does not store prompt text, response text, raw thinking labels, raw timing samples, or full conversation URL paths.</p>
+      <p>A JSON backup preserves the complete local dataset and replaces current data when restored. CSV contains prompt counts only; imports add counts, so importing a file twice duplicates them. Use JSON when moving your complete history.</p>
+    </main>
+    <footer><p class="muted">GPTandME is independent and is not affiliated with, endorsed by, or sponsored by the supported services or their owners.</p></footer>
   </body>
 </html>

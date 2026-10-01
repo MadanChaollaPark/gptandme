@@ -7,20 +7,12 @@ const shared = typeof GptAndMeShared !== 'undefined'
 const {
   PROVIDERS,
   buildUsageCsv,
-  displayModelName,
-  estimateCostDetails,
   getMonthTotal,
-  getModelCountsForDate,
   getProviderCountsForDate,
   getProviderTotals,
   getRecentDays,
-  getRecentHours,
-  getSessionStats,
-  getStreak,
   getWeekTotal,
   isSupportedHost,
-  normalizeProviderId,
-  parseDateKey,
   parseUsageCsv,
   siteConfigForHost,
   sumCounts,
@@ -52,38 +44,8 @@ const STORAGE_DEFAULTS = {
 };
 const SUPPORTED_BACKUP_SCHEMA_VERSION = 3;
 const GROK_ORIGIN = 'https://grok.com/*';
-const THINKING_PROVIDER = 'chatgpt';
-const THINKING_MIN_MS = 1000;
-const THINKING_MAX_MS = 6 * 60 * 60 * 1000;
-const THINKING_NOTE =
-  'Provider-reported ChatGPT values from finalized thinking labels. Only timed responses enter averages; untimed prompts are not treated as 0.';
-
-function formatCost(cost) {
-  return `$${cost.toFixed(cost < 1 ? 3 : 2)}`;
-}
-
-function formatCostSummary(details = {}) {
-  if (!details.pricedCount) return 'Unpriced';
-  return `~${formatCost(Number(details.total || 0))}`;
-}
-
 function pluralize(count, singular, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`;
-}
-
-function formatCostNote(details = {}) {
-  const input = details.assumedInputTokens || 0;
-  const output = details.assumedOutputTokens || 0;
-  if (!details.modelCount) return 'API proxy; real billing needs token usage.';
-
-  const parts = [
-    `${pluralize(details.pricedCount || 0, 'send')} priced`,
-  ];
-  if (details.unpricedCount) {
-    parts.push(`${pluralize(details.unpricedCount, 'send')} unpriced`);
-  }
-  parts.push(`${input} in + ${output} out tokens/send.`);
-  return parts.join('. ');
 }
 
 function setText(id, value) {
@@ -134,7 +96,7 @@ function manifestVersion() {
 }
 
 function getDisplayVersion(data = {}) {
-  return data.extensionVersion || manifestVersion();
+  return manifestVersion();
 }
 
 function formatTime(iso) {
@@ -168,269 +130,6 @@ function formatReason(reason) {
   return labels[reason] || reason || 'None';
 }
 
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function safePositiveInteger(value) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : 0;
-}
-
-function safePositiveMs(value) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : 0;
-}
-
-function validThinkingAggregate(entry) {
-  if (!isRecord(entry)) return null;
-  const reportedCount = safePositiveInteger(entry.reportedCount);
-  const totalMs = safePositiveMs(entry.totalMs);
-  if (!reportedCount || !totalMs) return null;
-
-  const averageMs = totalMs / reportedCount;
-  if (averageMs < THINKING_MIN_MS || averageMs > THINKING_MAX_MS) return null;
-
-  return { reportedCount, totalMs };
-}
-
-function createThinkingBucket() {
-  return {
-    reportedCount: 0,
-    totalMs: 0,
-    models: Object.create(null),
-  };
-}
-
-function addThinkingMetric(bucket, model, reportedCount, totalMs) {
-  if (!Number.isSafeInteger(bucket.reportedCount + reportedCount)) return;
-  if (!Number.isSafeInteger(bucket.totalMs + totalMs)) return;
-
-  const current = bucket.models[model] || {
-    model,
-    reportedCount: 0,
-    totalMs: 0,
-  };
-  if (!Number.isSafeInteger(current.reportedCount + reportedCount)) return;
-  if (!Number.isSafeInteger(current.totalMs + totalMs)) return;
-
-  current.reportedCount += reportedCount;
-  current.totalMs += totalMs;
-  bucket.models[model] = current;
-  bucket.reportedCount += reportedCount;
-  bucket.totalMs += totalMs;
-}
-
-function finalizeThinkingBucket(bucket) {
-  const models = Object.values(bucket.models)
-    .map((model) => ({
-      ...model,
-      averageMs: model.reportedCount > 0 ? model.totalMs / model.reportedCount : 0,
-    }))
-    .sort((left, right) =>
-      right.reportedCount - left.reportedCount ||
-      right.totalMs - left.totalMs ||
-      left.model.localeCompare(right.model)
-    );
-
-  return {
-    reportedCount: bucket.reportedCount,
-    totalMs: bucket.totalMs,
-    averageMs: bucket.reportedCount > 0 ? bucket.totalMs / bucket.reportedCount : 0,
-    models,
-  };
-}
-
-function normalizedProvider(providerValue) {
-  return typeof normalizeProviderId === 'function'
-    ? normalizeProviderId(providerValue)
-    : String(providerValue || '').trim().toLowerCase();
-}
-
-function validDateKey(date) {
-  if (typeof parseDateKey === 'function') return Boolean(parseDateKey(date));
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(date || ''));
-}
-
-function getThinkingStats(byThinkingProviderModel = {}, todayDate = todayKey()) {
-  const today = createThinkingBucket();
-  const allTime = createThinkingBucket();
-  if (!isRecord(byThinkingProviderModel)) {
-    return {
-      today: finalizeThinkingBucket(today),
-      allTime: finalizeThinkingBucket(allTime),
-    };
-  }
-
-  for (const [date, providers] of Object.entries(byThinkingProviderModel)) {
-    if (!validDateKey(date) || !isRecord(providers)) continue;
-
-    for (const [providerValue, models] of Object.entries(providers)) {
-      if (normalizedProvider(providerValue) !== THINKING_PROVIDER || !isRecord(models)) continue;
-
-      for (const [modelValue, rawMetric] of Object.entries(models)) {
-        const metric = validThinkingAggregate(rawMetric);
-        if (!metric) continue;
-
-        const model = displayModelName(modelValue) || 'unknown';
-        addThinkingMetric(allTime, model, metric.reportedCount, metric.totalMs);
-        if (date === todayDate) {
-          addThinkingMetric(today, model, metric.reportedCount, metric.totalMs);
-        }
-      }
-    }
-  }
-
-  return {
-    today: finalizeThinkingBucket(today),
-    allTime: finalizeThinkingBucket(allTime),
-  };
-}
-
-function formatThinkingDuration(ms) {
-  const value = Number(ms);
-  if (!Number.isFinite(value) || value <= 0) return '0s';
-
-  const exactSeconds = value / 1000;
-  if (exactSeconds < 10) {
-    const rounded = Math.round(exactSeconds * 10) / 10;
-    return `${rounded.toFixed(rounded % 1 === 0 ? 0 : 1)}s`;
-  }
-
-  const totalSeconds = Math.max(1, Math.round(exactSeconds));
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (totalMinutes < 60) {
-    return seconds ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
-  }
-
-  const hours = Math.floor(totalSeconds / 3600);
-  const remainingSeconds = totalSeconds - (hours * 3600);
-  const minutes = Math.floor(remainingSeconds / 60);
-  const remainingWholeSeconds = remainingSeconds % 60;
-  const parts = [`${hours}h`];
-  if (minutes) parts.push(`${minutes}m`);
-  if (remainingWholeSeconds) parts.push(`${remainingWholeSeconds}s`);
-  return parts.join(' ');
-}
-
-function setThinkingValue(id, value, label) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.textContent = String(value);
-  if (label) el.setAttribute('aria-label', label);
-}
-
-function renderThinkingModelRows(models = []) {
-  const container = document.getElementById('thinkingModelRows');
-  if (!container) return;
-  container.replaceChildren();
-
-  if (!models.length) {
-    const row = document.createElement('tr');
-    const cell = document.createElement('td');
-    cell.className = 'thinking-empty';
-    cell.setAttribute('colspan', '4');
-    cell.textContent = 'No timed ChatGPT responses today.';
-    row.append(cell);
-    container.append(row);
-    return;
-  }
-
-  for (const model of models) {
-    const row = document.createElement('tr');
-
-    const label = document.createElement('th');
-    label.className = 'thinking-model-name';
-    label.setAttribute('scope', 'row');
-    label.textContent = model.model;
-
-    const timed = document.createElement('td');
-    timed.textContent = String(model.reportedCount);
-    timed.setAttribute('aria-label', `${model.reportedCount} timed responses`);
-
-    const average = document.createElement('td');
-    average.textContent = formatThinkingDuration(model.averageMs);
-    average.setAttribute('aria-label', `${formatThinkingDuration(model.averageMs)} average`);
-
-    const total = document.createElement('td');
-    total.textContent = formatThinkingDuration(model.totalMs);
-    total.setAttribute('aria-label', `${formatThinkingDuration(model.totalMs)} total`);
-
-    row.append(label, timed, average, total);
-    container.append(row);
-  }
-}
-
-function updateThinkingBreakdown(data = {}, todayDate = todayKey()) {
-  const stats = getThinkingStats(data.byThinkingProviderModel, todayDate);
-  const todayAverage = stats.today.reportedCount
-    ? formatThinkingDuration(stats.today.averageMs)
-    : '—';
-  const allTimeAverage = stats.allTime.reportedCount
-    ? formatThinkingDuration(stats.allTime.averageMs)
-    : '—';
-
-  setText('thinkingNote', THINKING_NOTE);
-  setThinkingValue(
-    'thinkingTodayTotal',
-    formatThinkingDuration(stats.today.totalMs),
-    `${formatThinkingDuration(stats.today.totalMs)} total thinking time today`
-  );
-  setThinkingValue(
-    'thinkingTodayAverage',
-    todayAverage,
-    stats.today.reportedCount
-      ? `${todayAverage} average thinking time today`
-      : 'No timed ChatGPT responses today'
-  );
-  setThinkingValue(
-    'thinkingTodayTimed',
-    stats.today.reportedCount,
-    `${stats.today.reportedCount} timed ChatGPT responses today`
-  );
-  setThinkingValue(
-    'thinkingAllTimeTotal',
-    formatThinkingDuration(stats.allTime.totalMs),
-    `${formatThinkingDuration(stats.allTime.totalMs)} all-time total thinking time`
-  );
-  setThinkingValue(
-    'thinkingAllTimeAverage',
-    allTimeAverage,
-    stats.allTime.reportedCount
-      ? `${allTimeAverage} all-time average thinking time`
-      : 'No timed ChatGPT responses recorded'
-  );
-  setThinkingValue(
-    'thinkingAllTimeTimed',
-    stats.allTime.reportedCount,
-    `${stats.allTime.reportedCount} all-time timed ChatGPT responses`
-  );
-  renderThinkingModelRows(stats.today.models);
-}
-
-function getLatestSessionActivity(sessions = {}) {
-  let latest = null;
-  for (const session of Object.values(sessions || {})) {
-    if (!session || typeof session !== 'object') continue;
-    const at = session.lastSeenAt || session.startedAt;
-    const ms = Date.parse(at);
-    if (!at || Number.isNaN(ms)) continue;
-    if (!latest || ms > latest.ms) {
-      latest = {
-        at,
-        ms,
-        model: session.lastModel || '',
-        site: session.site || '',
-      };
-    }
-  }
-  if (!latest) return null;
-  return { at: latest.at, model: latest.model, site: latest.site };
-}
-
 function normalizeLastCounted(storageData = {}, backgroundStatus = null) {
   const sources = [
     backgroundStatus?.status,
@@ -452,9 +151,7 @@ function normalizeLastCounted(storageData = {}, backgroundStatus = null) {
     if (at) return { at, reason: String(reason || '') };
   }
 
-  const latestSession = getLatestSessionActivity(storageData.sessions);
-  if (!latestSession) return null;
-  return { at: latestSession.at, reason: 'stored' };
+  return null;
 }
 
 function unavailableSiteInfo() {
@@ -473,7 +170,7 @@ function findSupportedSite(url) {
 
   const host = parsed.hostname;
   const site = siteConfigForHost?.(host)?.name || '';
-  const supported = Boolean(site || isSupportedHost(host));
+  const supported = parsed.protocol === 'https:' && Boolean(site || isSupportedHost(host));
   const fallbackLabel = host || parsed.protocol.replace(':', '');
 
   return {
@@ -482,23 +179,6 @@ function findSupportedSite(url) {
     site,
     label: `${fallbackLabel} ${supported ? 'supported' : 'unsupported'}`,
   };
-}
-
-function findStoredSite(data = {}) {
-  const site = data.lastSeenSite || data.lastCountSite || '';
-  if (!site) return unavailableSiteInfo();
-  const info = findSupportedSite(site.includes('://') ? site : `https://${site}/`);
-  if (!info.host) return unavailableSiteInfo();
-  return {
-    ...info,
-    label: `Last seen ${info.host}`,
-  };
-}
-
-function resolveStatus(siteInfo, statusData = {}) {
-  if (statusData.status || statusData.state) return String(statusData.status || statusData.state);
-  if (siteInfo.supported === false) return 'Unsupported here';
-  return 'Ready';
 }
 
 function renderDiagnostics(data = {}) {
@@ -600,59 +280,45 @@ function changeGrokAccess(enabled) {
   });
 }
 
+function formatCount(value) {
+  return Number(value || 0).toLocaleString();
+}
+
 function renderSparkline(values, now = new Date()) {
   const container = document.getElementById('sparkline');
   if (!container) return;
   container.replaceChildren();
   const max = Math.max(1, ...values.map((value) => Number(value || 0)));
   const descriptions = [];
-
   values.forEach((value, index) => {
     const date = new Date(now);
     date.setDate(now.getDate() - (values.length - 1 - index));
     const dateLabel = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
     const count = Number(value || 0);
+    const isToday = index === values.length - 1;
+    const day = document.createElement('div');
+    day.className = `chart-day${isToday ? ' is-today' : ''}`;
+    day.title = `${dateLabel}: ${pluralize(count, 'prompt')}`;
+    day.setAttribute('aria-hidden', 'true');
+    const number = document.createElement('span');
+    number.className = 'chart-count';
+    number.textContent = formatCount(count);
+    const track = document.createElement('div');
+    track.className = 'chart-track';
     const bar = document.createElement('div');
     bar.className = 'bar';
-    bar.style.height = `${Math.max(2, Math.round((count / max) * 32))}px`;
-    bar.title = `${dateLabel}: ${pluralize(count, 'prompt')}`;
-    bar.setAttribute('aria-hidden', 'true');
-    container.append(bar);
+    bar.style.height = `${count ? Math.max(4, Math.round(count / max * 100)) : 0}%`;
+    track.append(bar);
+    const label = document.createElement('span');
+    label.className = 'chart-label';
+    label.textContent = isToday ? 'Today' : date.toLocaleDateString([], { weekday: 'short' });
+    day.append(number, track, label);
+    container.append(day);
     descriptions.push(`${dateLabel}, ${pluralize(count, 'prompt')}`);
   });
-
   container.setAttribute('aria-label', `Last ${values.length} days: ${descriptions.join('; ')}`);
-}
-
-function updateModelBreakdown(data, todayDate) {
-  const todayModels = getModelCountsForDate(data.byDate, data.byModel, todayDate);
-  const modelSection = document.getElementById('modelSection');
-  const modelDiv = document.getElementById('modelBreakdown');
-  const models = Object.entries(todayModels).sort((a, b) => b[1] - a[1]);
-
-  if (models.length > 0) {
-    modelSection.style.display = '';
-    modelDiv.replaceChildren();
-    for (const [model, count] of models) {
-      const row = document.createElement('div');
-      row.className = 'row';
-
-      const label = document.createElement('div');
-      const displayName = displayModelName(model);
-      label.textContent = displayName;
-      if (displayName !== model) label.title = `stored as ${model}`;
-
-      const value = document.createElement('div');
-      value.className = 'value';
-      value.textContent = count;
-
-      row.append(label, value);
-      modelDiv.append(row);
-    }
-  } else {
-    modelSection.style.display = 'none';
-    modelDiv.replaceChildren();
-  }
+  const sum = values.reduce((total, n) => total + Number(n || 0), 0);
+  setText('activitySummary', `${formatCount(sum)} ${sum === 1 ? 'prompt' : 'prompts'}`);
 }
 
 function updateProviderBreakdown(data, todayDate) {
@@ -673,17 +339,18 @@ function updateProviderBreakdown(data, todayDate) {
     if (provider === 'unknown' && today === 0 && total === 0) continue;
 
     const row = document.createElement('div');
-    row.className = 'service-row';
+    row.className = `service-row${today > 0 ? ' has-activity' : ''}`;
+    row.setAttribute('data-provider', provider);
 
     const label = document.createElement('div');
     label.textContent = PROVIDERS[provider]?.label || provider;
 
     const todayValue = document.createElement('div');
-    todayValue.textContent = String(today);
+    todayValue.textContent = formatCount(today);
     todayValue.setAttribute('aria-label', `${today} today`);
 
     const totalValue = document.createElement('div');
-    totalValue.textContent = String(total);
+    totalValue.textContent = formatCount(total);
     totalValue.setAttribute('aria-label', `${total} total`);
 
     row.append(label, todayValue, totalValue);
@@ -691,97 +358,97 @@ function updateProviderBreakdown(data, todayDate) {
   }
 }
 
-function applySiteStatus(siteInfo) {
-  const supported = siteInfo.supported === true;
-  const unsupported = siteInfo.supported === false;
-  const requiresAccess = siteInfo.requiresAccess === true;
+function applySiteStatus(siteInfo, state = '') {
   const statusEl = document.getElementById('statusValue');
-  const statusClass = requiresAccess
-    ? 'unsupported'
-    : supported ? 'supported' : unsupported ? 'unsupported' : 'unknown';
-
+  const supported = siteInfo.supported === true;
+  const requiresAccess = siteInfo.requiresAccess === true;
+  const unavailable = siteInfo.supported === null;
+  const ready = state === 'ready';
+  const needsReload = state === 'reload';
+  const statusClass = requiresAccess || needsReload ? 'unsupported'
+    : ready ? 'supported' : 'unknown';
+  const label = requiresAccess ? 'Grok access off' : needsReload ? 'Reload chat tab'
+    : ready ? 'Ready to count' : unavailable ? 'Site unavailable'
+    : supported ? 'Supported site' : 'Browse your stats';
+  const hint = requiresAccess ? 'Enable Grok in Settings, then reload your Grok tab.'
+    : needsReload ? 'Reload this chat tab to activate the current counter.'
+    : ready ? `New prompts on ${siteInfo.site || siteInfo.host} count automatically.`
+    : unavailable ? 'Open a supported chat website to count new prompts.'
+    : supported ? 'Reload the chat tab if new sends are not being counted.'
+    : 'Your history is here. New prompts count on supported chat websites.';
   setText('currentSite', siteInfo.label);
-  setText(
-    'statusValue',
-    requiresAccess
-      ? 'Grok access off'
-      : supported ? 'Supported site' : unsupported ? 'Unsupported site' : 'Site unknown'
-  );
-  if (!statusEl) return;
-  statusEl.className = `pill ${statusClass}`;
+  setText('statusValue', label);
+  setText('siteHint', hint);
+  if (statusEl) statusEl.className = `pill ${statusClass}`;
 }
 
-function applyActiveSiteStatus(siteInfo) {
-  if (siteInfo.host !== 'grok.com' || !chrome.permissions?.contains) {
+function checkContentScript(tab, siteInfo) {
+  if (!siteInfo.supported || !Number.isInteger(tab?.id) || !chrome.tabs?.sendMessage) {
     applySiteStatus(siteInfo);
     return;
   }
-
-  chrome.permissions.contains({ origins: [GROK_ORIGIN] }, (enabled) => {
-    if (chrome.runtime?.lastError) {
-      applySiteStatus(siteInfo);
-      return;
-    }
-    applySiteStatus({
-      ...siteInfo,
-      requiresAccess: !enabled,
-      label: enabled ? siteInfo.label : 'grok.com access off',
+  try {
+    chrome.tabs.sendMessage(tab.id, { type: 'getCounterStatus' }, (response) => {
+      const error = chrome.runtime?.lastError;
+      const ready = !error && response?.ok && response.version === manifestVersion();
+      applySiteStatus(siteInfo, ready ? 'ready' : 'reload');
     });
-  });
+  } catch (_) {
+    applySiteStatus(siteInfo, 'reload');
+  }
 }
 
 function updateActiveTabStatus() {
   if (!chrome.tabs?.query) {
-    chrome.storage?.local?.get?.({ activeTabUrl: null, lastSeenSite: null, lastCountSite: null }, (data) => {
-      const direct = data.activeTabUrl ? findSupportedSite(data.activeTabUrl) : unavailableSiteInfo();
-      applySiteStatus(direct.supported === null ? findStoredSite(data) : direct);
-    });
+    applySiteStatus(unavailableSiteInfo());
     return;
   }
-
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tab = tabs?.[0];
-    const direct = findSupportedSite(tab?.url);
-    if (direct.supported !== null) {
-      applyActiveSiteStatus(direct);
+    if (chrome.runtime?.lastError) {
+      applySiteStatus(unavailableSiteInfo());
       return;
     }
-
-    chrome.storage?.local?.get?.({ lastSeenSite: null, lastCountSite: null }, (data) => {
-      applySiteStatus(findStoredSite(data));
+    const tab = tabs?.[0];
+    const info = findSupportedSite(tab?.url);
+    if (info.host !== 'grok.com' || !chrome.permissions?.contains) {
+      checkContentScript(tab, info);
+      return;
+    }
+    chrome.permissions.contains({ origins: [GROK_ORIGIN] }, (enabled) => {
+      if (chrome.runtime?.lastError) {
+        applySiteStatus(unavailableSiteInfo());
+      } else if (!enabled) {
+        applySiteStatus({ ...info, requiresAccess: true, label: 'grok.com access off' });
+      } else {
+        checkContentScript(tab, info);
+      }
     });
   });
 }
 
 function updateDisplay() {
   chrome.storage.local.get(STORAGE_DEFAULTS, (data) => {
+    if (chrome.runtime?.lastError || !data) {
+      setOperationStatus(chrome.runtime?.lastError?.message || 'Could not load your counts. Reopen the popup to try again.', 'error');
+      return;
+    }
     const todayDate = todayKey();
-    const today = data.byDate[todayDate] || 0;
-    const todayModels = getModelCountsForDate(data.byDate, data.byModel, todayDate);
-    const sessionStats = getSessionStats(data.sessions);
-    const recentHours = getRecentHours(data.byHour, 24);
-    const costDetails = estimateCostDetails(todayModels);
-
-    setText('today', today);
-    setText('week', getWeekTotal(data.byDate));
-    setText('month', getMonthTotal(data.byDate));
-    setText('last24', recentHours.reduce((sum, count) => sum + Number(count || 0), 0));
-    setText('streak', `${getStreak(data.byDate)} days`);
-    setText('total', sumCounts(data.byDate));
-    setText('cost', formatCostSummary(costDetails));
-    setText('costNote', formatCostNote(costDetails));
-    setText(
-      'sessions',
-      `${pluralize(sessionStats.count, 'session')} · avg ${sessionStats.avg} · max ${sessionStats.max}`
-    );
+    const byDate = data.byDate || {};
+    const today = byDate[todayDate] || 0;
+    const total = sumCounts(byDate);
+    setText('today', formatCount(today));
+    setText('todayUnit', Number(today) === 1 ? 'prompt' : 'prompts');
+    setText('todayDate', new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }));
+    setText('week', formatCount(getWeekTotal(byDate)));
+    setText('month', formatCount(getMonthTotal(byDate)));
+    setText('total', formatCount(total));
+    const empty = document.getElementById('emptyState');
+    if (empty) empty.hidden = total > 0;
     renderDiagnostics(data);
-
     const toggle = pageCounterToggle();
     if (toggle) toggle.checked = data.showPageCounter !== false;
-    renderSparkline(getRecentDays(data.byDate, 7));
-    updateProviderBreakdown(data, todayDate);
-    updateModelBreakdown(data, todayDate);
-    updateThinkingBreakdown(data, todayDate);
+    renderSparkline(getRecentDays(byDate, 7));
+    updateProviderBreakdown({ ...data, byDate }, todayDate);
     requestBackgroundStatus((status) => {
       if (status) renderDiagnostics(status);
     });
@@ -994,6 +661,16 @@ function startPopup() {
   updateDisplay();
   updateActiveTabStatus();
   updateGrokAccessControl();
+  if (typeof setInterval === 'function') {
+    let displayedDate = todayKey();
+    setInterval(() => {
+      const date = todayKey();
+      if (date !== displayedDate) {
+        displayedDate = date;
+        updateDisplay();
+      }
+    }, 30000);
+  }
 
   chrome.storage.onChanged.addListener((changes, namespace) => {
     if (
@@ -1020,7 +697,13 @@ function startPopup() {
   const toggle = pageCounterToggle();
   if (toggle) {
     toggle.addEventListener('change', (event) => {
-      chrome.storage.local.set({ showPageCounter: event.target.checked });
+      const checked = event.target.checked;
+      chrome.storage.local.set({ showPageCounter: checked }, () => {
+        if (chrome.runtime?.lastError) {
+          toggle.checked = !checked;
+          setOperationStatus(chrome.runtime.lastError.message || 'Could not save this setting.', 'error');
+        }
+      });
     });
   }
 
@@ -1098,13 +781,9 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     findSupportedSite,
     formatReason,
-    formatThinkingDuration,
     formatTime,
-    getThinkingStats,
-    getLatestSessionActivity,
     normalizeLastCounted,
     csvImportSummary,
     parseJsonBackup,
-    resolveStatus,
   };
 }

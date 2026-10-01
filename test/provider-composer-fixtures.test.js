@@ -104,177 +104,81 @@ function plainMessages(harness) {
   return JSON.parse(JSON.stringify(harness.messages));
 }
 
-function assertSingleOpaqueTick(harness, provider) {
-  const [message] = plainMessages(harness);
-  const expectedSite = provider === 'claude' ? 'claude.ai' : 'www.perplexity.ai';
+function emitNetworkSend(harness, provider, eventId = `${provider}:request-1`) {
+  harness.emitWindowEvent('__gptandme_send', {
+    detail: { provider, eventId, model: provider === 'claude' ? 'sonnet' : 'sonar' },
+  });
+}
 
-  assert.equal(harness.messages.length, 1, 'one user send must produce exactly one tick');
+function assertSingleOpaqueNetworkTick(harness, provider) {
+  const messages = plainMessages(harness);
+  assert.equal(messages.length, 1, 'one observed request must produce exactly one tick');
+  const [message] = messages;
   assert.equal(message.type, 'tick');
   assert.equal(message.provider, provider);
-  assert.equal(message.site, expectedSite);
-  assert.equal(message.reason, `${provider}-dom-fallback`);
+  assert.equal(message.reason, `${provider}-network`);
+  assert.equal(message.eventId, `${provider}:request-1`);
   assert.match(message.sessionId, new RegExp(`^${provider}:page-[^/:]+$`));
-  assert.match(message.eventId, new RegExp(`^${provider}:page-[^/:]+:send-1$`));
-
-  for (const id of [message.sessionId, message.eventId]) {
-    assert.equal(id.includes(PRIVATE_PATH_SEGMENT), false, 'ID must not contain the pathname');
-    assert.equal(id.includes('/chat/'), false, 'ID must not contain route structure');
-    assert.equal(id.includes(PRIVATE_PROMPT), false, 'ID must not contain prompt text');
-    assert.equal(id.includes('marigold'), false, 'ID must not contain prompt fragments');
-  }
+  assert.equal(JSON.stringify(message).includes(PRIVATE_PROMPT), false);
+  assert.equal(JSON.stringify(message).includes(PRIVATE_PATH_SEGMENT), false);
 }
 
 for (const provider of ['claude', 'perplexity']) {
   const buildComposer = provider === 'claude' ? claudeComposer : perplexityComposer;
 
-  describe(`${provider} live-like composer fixture`, () => {
-    it('counts bare Enter exactly once across nested sibling branches', () => {
-      const harness = harnessFor(provider);
-      const { input } = buildComposer();
-
+  describe(`${provider} request-based counting`, () => {
+    it('does not count composer actions until a request is observed', () => {
+      const harness = harnessFor(provider, { deferTimers: true });
+      const { input, clickTarget, root } = buildComposer();
       harness.dispatch('keydown', enterEvent(input));
-
-      assertSingleOpaqueTick(harness, provider);
-    });
-
-    it('counts a nested send-button click exactly once', () => {
-      const harness = harnessFor(provider);
-      const { clickTarget } = buildComposer();
-
       harness.dispatch('click', { target: clickTarget });
+      harness.dispatch('submit', { target: root });
+      harness.runTimers();
+      assert.deepEqual(harness.messages, []);
 
-      assertSingleOpaqueTick(harness, provider);
+      emitNetworkSend(harness, provider);
+      harness.runTimers();
+      assertSingleOpaqueNetworkTick(harness, provider);
     });
 
-    it('deduplicates Enter and the corresponding send-button click', () => {
-      const harness = harnessFor(provider);
+    it('does not double-count when a request is observed before its DOM event', () => {
+      const harness = harnessFor(provider, { deferTimers: true });
       const { input, clickTarget } = buildComposer();
-
+      emitNetworkSend(harness, provider);
       harness.dispatch('keydown', enterEvent(input));
       harness.dispatch('click', { target: clickTarget });
-
-      assertSingleOpaqueTick(harness, provider);
+      harness.runTimers();
+      assertSingleOpaqueNetworkTick(harness, provider);
     });
 
-    it('does not count an empty composer', () => {
-      const harness = harnessFor(provider);
-      const { input, clickTarget } = buildComposer({ prompt: '   \n  ' });
-
-      harness.dispatch('keydown', enterEvent(input));
+    it('counts a queued request only once after a long delay', () => {
+      const harness = harnessFor(provider, { deferTimers: true });
+      const { clickTarget } = buildComposer({ busy: true, queued: true });
       harness.dispatch('click', { target: clickTarget });
-
+      harness.runTimers();
+      harness.setNow(301_000);
       assert.deepEqual(harness.messages, []);
+      emitNetworkSend(harness, provider);
+      harness.runTimers();
+      assertSingleOpaqueNetworkTick(harness, provider);
     });
 
-    it('does not count with a disabled send button', () => {
-      const harness = harnessFor(provider);
-      const { input, clickTarget } = buildComposer({ disabled: true });
-
-      harness.dispatch('keydown', enterEvent(input));
-      harness.dispatch('click', { target: clickTarget });
-
-      assert.deepEqual(harness.messages, []);
-    });
-
-    it('does not count while the composer is busy', () => {
-      const harness = harnessFor(provider);
-      const { input, clickTarget } = buildComposer({ busy: true });
-
-      harness.dispatch('keydown', enterEvent(input));
-      harness.dispatch('click', { target: clickTarget });
-
-      assert.deepEqual(harness.messages, []);
-    });
-
-    it('does not count Shift+Enter', () => {
-      const harness = harnessFor(provider);
-      const { input } = buildComposer();
-
-      harness.dispatch('keydown', enterEvent(input, { shiftKey: true }));
-
-      assert.deepEqual(harness.messages, []);
+    it('forwards distinct rapid requests without time-window suppression', () => {
+      const harness = harnessFor(provider, { deferTimers: true });
+      for (const suffix of ['one', 'two']) emitNetworkSend(harness, provider, `${provider}:${suffix}`);
+      assert.deepEqual(harness.messages.map(message => message.eventId), [`${provider}:one`, `${provider}:two`]);
     });
   });
 }
 
-describe('provider-specific live-like controls', () => {
-  it('counts Claude queued-send even while a response is busy', () => {
-    const harness = harnessFor('claude');
-    const { clickTarget } = claudeComposer({ busy: true, queued: true });
-
-    harness.dispatch('click', { target: clickTarget });
-
-    assertSingleOpaqueTick(harness, 'claude');
-  });
-
-  it('counts Perplexity #ask-input submitted through its Submit control', () => {
-    const harness = harnessFor('perplexity');
-    const { input, clickTarget } = perplexityComposer();
-
-    assert.equal(input.id, 'ask-input');
-    harness.dispatch('click', { target: clickTarget });
-
-    assertSingleOpaqueTick(harness, 'perplexity');
-  });
-
-  it('does not count Enter while Perplexity typeahead is selecting a suggestion', () => {
-    const harness = harnessFor('perplexity');
-    const { input } = perplexityComposer();
-    harness.document.body.append(new TestElement('div', {
-      id: 'typeahead-menu',
-      role: 'listbox',
-    }));
-
-    harness.dispatch('keydown', enterEvent(input));
-
-    assert.deepEqual(harness.messages, []);
-  });
-});
-
 describe('page-network to content-script bridge', () => {
-  it('cancels a pending DOM fallback when the matching provider network event arrives', () => {
-    const harness = harnessFor('claude', { deferTimers: true });
-    const { input } = claudeComposer();
-
-    harness.dispatch('keydown', enterEvent(input));
-    assert.deepEqual(harness.messages, []);
-
-    harness.emitWindowEvent('__gptandme_send', {
-      detail: { provider: 'claude', eventId: 'claude:request-1', model: 'sonnet' },
-    });
-    harness.runTimers();
-
-    assert.equal(harness.messages.length, 1);
-    assert.equal(harness.messages[0].reason, 'claude-network');
-    assert.equal(harness.messages[0].eventId, 'claude:request-1');
-  });
-
-  it('forwards two distinct rapid network events without time-window suppression', () => {
-    const harness = harnessFor('perplexity', { deferTimers: true });
-
-    for (const eventId of ['perplexity:request-1', 'perplexity:request-2']) {
-      harness.emitWindowEvent('__gptandme_send', {
-        detail: { provider: 'perplexity', eventId, model: 'sonar' },
-      });
-    }
-
-    assert.deepEqual(
-      harness.messages.map((message) => message.eventId),
-      ['perplexity:request-1', 'perplexity:request-2']
-    );
-  });
-
   it('ignores malformed and wrong-provider page events', () => {
     const harness = harnessFor('claude', { deferTimers: true });
-
     harness.emitWindowEvent('__gptandme_send', { detail: null });
     harness.emitWindowEvent('__gptandme_send', {
       detail: { provider: 'perplexity', eventId: 'perplexity:wrong-provider' },
     });
-    harness.emitWindowEvent('__gptandme_send', {
-      detail: { provider: 'claude' },
-    });
-
+    harness.emitWindowEvent('__gptandme_send', { detail: { provider: 'claude' } });
     assert.deepEqual(harness.messages, []);
   });
 });

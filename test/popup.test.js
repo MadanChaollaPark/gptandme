@@ -14,7 +14,7 @@ describe('popup diagnostics display', () => {
     harness.fireDOMContentLoaded();
 
     assert.equal(harness.document.getElementById('currentSite').textContent, 'chatgpt.com supported');
-    assert.equal(harness.document.getElementById('statusValue').textContent, 'Supported site');
+    assert.equal(harness.document.getElementById('statusValue').textContent, 'Ready to count');
     assert.equal(harness.document.getElementById('statusValue').className, 'pill supported');
     assert.equal(harness.document.getElementById('version').textContent, 'test-version');
   });
@@ -38,11 +38,11 @@ describe('popup diagnostics display', () => {
     harness.fireDOMContentLoaded();
 
     assert.equal(harness.document.getElementById('currentSite').textContent, 'grok.com supported');
-    assert.equal(harness.document.getElementById('statusValue').textContent, 'Supported site');
+    assert.equal(harness.document.getElementById('statusValue').textContent, 'Ready to count');
     assert.equal(harness.document.getElementById('statusValue').className, 'pill supported');
   });
 
-  it('falls back to last seen supported site when active tab URL is unavailable', () => {
+  it('does not mistake a previously seen site for the active tab', () => {
     const harness = createPopupScriptHarness({
       activeTabUrl: null,
       lastSeenSite: 'claude.ai',
@@ -50,9 +50,9 @@ describe('popup diagnostics display', () => {
 
     harness.fireDOMContentLoaded();
 
-    assert.equal(harness.document.getElementById('currentSite').textContent, 'Last seen claude.ai');
-    assert.equal(harness.document.getElementById('statusValue').textContent, 'Supported site');
-    assert.equal(harness.document.getElementById('statusValue').className, 'pill supported');
+    assert.equal(harness.document.getElementById('currentSite').textContent, 'Unavailable');
+    assert.equal(harness.document.getElementById('statusValue').textContent, 'Site unavailable');
+    assert.equal(harness.document.getElementById('statusValue').className, 'pill unknown');
   });
 
   it('renders stored last-count diagnostics with user-facing reason labels', () => {
@@ -65,24 +65,10 @@ describe('popup diagnostics display', () => {
     harness.fireDOMContentLoaded();
 
     assert.equal(harness.document.getElementById('currentSite').textContent, 'Unavailable');
-    assert.equal(harness.document.getElementById('statusValue').textContent, 'Site unknown');
+    assert.equal(harness.document.getElementById('statusValue').textContent, 'Site unavailable');
     assert.equal(harness.document.getElementById('statusValue').className, 'pill unknown');
     assert.equal(harness.document.getElementById('lastReason').textContent, 'Page event');
     assert.notEqual(harness.document.getElementById('lastCounted').textContent, 'Never');
-  });
-
-  it('renders GPT-5.5 Pro API proxy cost without pricing unknown sends', () => {
-    const today = todayKey();
-    const harness = createPopupScriptHarness({
-      byDate: { [today]: 12 },
-      byModel: { [today]: { 'gpt-5-5-pro': 7, unknown: 5 } },
-    });
-
-    harness.fireDOMContentLoaded();
-
-    assert.equal(harness.document.getElementById('cost').textContent, '~$0.840');
-    assert.match(harness.document.getElementById('costNote').textContent, /7 sends priced/);
-    assert.match(harness.document.getElementById('costNote').textContent, /5 sends unpriced/);
   });
 
   it('gives the seven-day chart dated, count-specific accessible text', () => {

@@ -33,7 +33,7 @@ const MIN_THINKING_MS = 1000;
 const MAX_THINKING_MS = 6 * 60 * 60 * 1000;
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const BADGE_REFRESH_ALARM = 'gptandme-refresh-badge';
-const BADGE_BACKGROUND_COLOR = '#d1242f';
+const BADGE_BACKGROUND_COLOR = '#21745b';
 const BADGE_TEXT_COLOR = '#ffffff';
 const GROK_ORIGIN = 'https://grok.com/*';
 const GROK_CONTENT_SCRIPT_IDS = Object.freeze([
@@ -443,7 +443,7 @@ async function incrementNow(
   const normalizedSessionId = safeOpaqueId(sessionId, `${provider}:default`);
   const normalizedEventId = eventId ? safeOpaqueId(eventId, '') : '';
   const stableEventKey = normalizedEventId
-    ? `${provider}:${normalizedEventId}`
+    ? safeOpaqueId(`${provider}:${normalizedEventId}`, '')
     : '';
   const dedupe = dedupeRecord(normalizedSite, normalizedSessionId, dedupeKey);
   const data = await getCounts();
@@ -454,47 +454,7 @@ async function incrementNow(
     if (recentEvents[stableEventKey]) return false;
     recentEvents[stableEventKey] = dedupe.now;
   } else {
-    if (recentIncrements[dedupe.key]) {
-      if (
-        provider === 'chatgpt' &&
-        reason === 'chatgpt-network' &&
-        normalizedModel !== 'unknown' &&
-        data.lastIncrementKey === dedupe.key &&
-        data.lastCountReason === 'chatgpt-dom-fallback' &&
-        data.lastCountModel !== normalizedModel &&
-        data.lastCountSessionId === normalizedSessionId
-      ) {
-        const day = todayKey();
-        const previousModel = normalizeModelName(data.lastCountModel);
-        const previousCount = data.byModel[day]?.[previousModel] || 0;
-        const providerPreviousCount = data.byProviderModel[day]?.chatgpt?.[previousModel] || 0;
-        if (previousCount > 0 && providerPreviousCount > 0) {
-          if (previousCount === 1) delete data.byModel[day][previousModel];
-          else data.byModel[day][previousModel] = previousCount - 1;
-          data.byModel[day][normalizedModel] = (data.byModel[day][normalizedModel] || 0) + 1;
-
-          if (providerPreviousCount === 1) {
-            delete data.byProviderModel[day].chatgpt[previousModel];
-          } else {
-            data.byProviderModel[day].chatgpt[previousModel] = providerPreviousCount - 1;
-          }
-          data.byProviderModel[day].chatgpt[normalizedModel] = (
-            data.byProviderModel[day].chatgpt[normalizedModel] || 0
-          ) + 1;
-
-          const session = data.sessions[normalizedSessionId];
-          if (session) session.lastModel = normalizedModel;
-          await setCounts({
-            byModel: data.byModel,
-            byProviderModel: data.byProviderModel,
-            sessions: data.sessions,
-            lastCountReason: 'chatgpt-network-upgrade',
-            lastCountModel: normalizedModel,
-          });
-        }
-      }
-      return false;
-    }
+    if (recentIncrements[dedupe.key]) return false;
     recentIncrements[dedupe.key] = dedupe.now;
   }
 
@@ -760,6 +720,15 @@ function modelFromChatGptPayload(payload = {}) {
   return candidates.find(value => typeof value === 'string' && value.trim()) || 'unknown';
 }
 
+function chatGptNetworkEventId(payload, details) {
+  const messages = Array.isArray(payload?.messages) ? payload.messages : [payload?.message];
+  const userMessage = [...messages].reverse().find(message =>
+    (message?.author?.role || message?.role) === 'user' && message.id
+  );
+  if (userMessage) return safeOpaqueId(`message:${safeOpaqueId(userMessage.id)}`);
+  return details.requestId ? safeOpaqueId(`request:${safeOpaqueId(details.requestId)}`) : '';
+}
+
 function siteFromUrl(url) {
   try {
     return new URL(url).hostname;
@@ -873,15 +842,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "tick") {
     const context = supportedSenderContext(sender);
     if (!context) return;
+    // ChatGPT counts only browser-observed outgoing requests. For providers
+    // with page transport hooks, ignore old DOM fallbacks from tabs that have
+    // not been reloaded after an extension update.
+    const networkProvider = siteConfigForHost(context.host)?.config.countViaPageNetwork;
+    if (context.provider === 'chatgpt' ||
+      (networkProvider && message.reason !== `${context.provider}-network`)) {
+      return sendAsyncResponse(sendResponse, Promise.resolve({ ok: true, counted: false }));
+    }
     const fallbackSessionId = `${context.provider}:tab-${context.tabId ?? 'unknown'}`;
-    const sessionId = context.provider === 'chatgpt'
-      ? fallbackSessionId
-      : safeOpaqueId(message.sessionId, fallbackSessionId);
-    const usesStablePageEvents = context.provider !== 'chatgpt';
-    const eventId = usesStablePageEvents ? safeOpaqueId(message.eventId, '') : null;
-    const dedupeKey = eventId || (
-      context.provider === 'chatgpt' ? sessionId : `tab-${context.tabId ?? sessionId}`
-    );
+    const sessionId = safeOpaqueId(message.sessionId, fallbackSessionId);
+    const eventId = safeOpaqueId(message.eventId, '');
+    const dedupeKey = eventId || `tab-${context.tabId ?? sessionId}`;
     const countPrompt = () => increment(
       message.model || 'unknown',
       context.host,
@@ -998,12 +970,14 @@ chrome.webRequest.onBeforeRequest.addListener(
     const payload = parseJsonFromRequestBody(details);
     if (isUserSendPayload(payload)) {
       const sessionId = `chatgpt:tab-${details.tabId}`;
+      const eventId = chatGptNetworkEventId(payload, details);
       increment(
         modelFromChatGptPayload(payload),
         siteFromUrl(details.url),
         sessionId,
-        sessionId,
-        'chatgpt-network'
+        eventId || sessionId,
+        'chatgpt-network',
+        eventId || null
       ).catch(() => {});
     }
   },

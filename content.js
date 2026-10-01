@@ -2,8 +2,6 @@
 
 const {
   SITES,
-  THINKING_DURATION_MAX_MS,
-  parseThinkingDurationMs,
   shouldCountKey,
   todayKey,
 } = GptAndMeShared;
@@ -13,7 +11,7 @@ const matchedSiteEntry = Object.entries(SITES).find(([, config]) =>
 const siteEntry = matchedSiteEntry || [location.hostname, { sendButtons: [] }];
 const [siteName, siteConfig] = siteEntry;
 const provider = siteConfig.provider || 'unknown';
-const countDomEvents = !siteConfig.countViaNetwork || siteConfig.domFallback;
+const countDomEvents = !siteConfig.countViaNetwork && !siteConfig.countViaPageNetwork;
 
 function rememberCurrentSite() {
   if (!matchedSiteEntry) return;
@@ -24,6 +22,12 @@ function rememberCurrentSite() {
 }
 
 rememberCurrentSite();
+
+chrome.runtime?.onMessage?.addListener?.((message, _sender, sendResponse) => {
+  if (message?.type === 'getCounterStatus') {
+    sendResponse({ ok: true, version: chrome.runtime.getManifest?.().version || null });
+  }
+});
 window.addEventListener?.('pageshow', rememberCurrentSite);
 
 // ---------- MODEL DETECTION ----------
@@ -32,7 +36,6 @@ window.addEventListener?.('pageshow', rememberCurrentSite);
 // It reports only opaque send IDs and model metadata through these events.
 
 let lastDetectedModel = null;
-let pendingDomFallback = null;
 let sendSequence = 0;
 
 function randomId() {
@@ -53,15 +56,9 @@ window.addEventListener('__gptandme_model', (e) => {
 window.addEventListener('__gptandme_send', (event) => {
   const detail = event?.detail;
   if (!detail || detail.provider !== provider || !detail.eventId) return;
-  // ChatGPT uses the browser webRequest path plus the real composer DOM gate;
-  // its page-world interceptor emits model metadata, not send events. Ignoring
-  // synthetic ChatGPT send events prevents a page script from authorizing a
-  // timing capture that did not originate from a composer send.
+  // ChatGPT counts through the browser webRequest listener. These other
+  // providers count recognized outgoing requests from the MAIN-world hook.
   if (provider === 'chatgpt') return;
-  if (pendingDomFallback !== null && typeof clearTimeout === 'function') {
-    clearTimeout(pendingDomFallback);
-    pendingDomFallback = null;
-  }
   tick({
     eventId: String(detail.eventId).slice(0, 160),
     model: normalizeDetectedModel(detail.model) || detectModel(),
@@ -130,353 +127,9 @@ function detectModel() {
   );
 }
 
-// ---------- CHATGPT PROVIDER-REPORTED THINKING ----------
-
-// Provider duration validation allows defensive upper bounds up to six hours,
-// but a DOM observer should not remain active that long if a page never emits a
-// finalized label. Thirty minutes covers normal long responses without turning
-// an untimed response into a persistent page-wide observer.
-const THINKING_CAPTURE_WINDOW_MS = Math.min(THINKING_DURATION_MAX_MS, 30 * 60 * 1000);
-const MAX_TRACKED_THINKING_TURN_IDS = 500;
-
-let chatGptThinkingObserver = null;
-let chatGptThinkingScanQueued = false;
-let chatGptThinkingExpiryTimer = null;
-let chatGptThinkingDomEventGate = false;
-let pendingChatGptThinkingCaptures = [];
-const seenChatGptThinkingTurnIds = new Set();
-const candidateChatGptThinkingTurnIds = new Map();
-const reportedChatGptThinkingTurnIds = new Set();
-
-function supportsChatGptThinkingCapture() {
-  return provider === 'chatgpt';
-}
-
-function hashThinkingString(value) {
-  const text = String(value ?? '');
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function boundedRemember(set, value, limit = MAX_TRACKED_THINKING_TURN_IDS) {
-  if (!value) return;
-  set.add(value);
-  while (set.size > limit) {
-    set.delete(set.values().next().value);
-  }
-}
-
-function normalizedThinkingTurnId(section) {
-  const rawTurnId = section?.getAttribute?.('data-turn-id');
-  const text = String(rawTurnId ?? '').trim();
-  if (!text) return null;
-  if (/^[a-zA-Z0-9:._-]{1,180}$/.test(text)) return text;
-  return `legacy-${hashThinkingString(text)}`;
-}
-
-function chatGptThinkingSections() {
-  if (!supportsChatGptThinkingCapture()) return [];
-  try {
-    return [...document.querySelectorAll('section[data-turn-id]')];
-  } catch (_) {
-    return [];
-  }
-}
-
-function rememberExistingChatGptThinkingTurnIds() {
-  for (const section of chatGptThinkingSections()) {
-    boundedRemember(seenChatGptThinkingTurnIds, normalizedThinkingTurnId(section));
-  }
-}
-
-function parseProviderReportedThinkingMs(label) {
-  return parseThinkingDurationMs(label);
-}
-
-function providerReportedThinkingMsFromButton(button) {
-  const labels = [
-    button?.getAttribute?.('aria-label'),
-    button?.textContent,
-  ];
-
-  for (const label of labels) {
-    const thinkingMs = parseProviderReportedThinkingMs(label);
-    if (thinkingMs !== null) return thinkingMs;
-  }
-
-  return null;
-}
-
-function providerReportedThinkingMsFromSection(section) {
-  let buttons = [];
-  try {
-    buttons = [...(section.querySelectorAll?.('button') || [])];
-  } catch (_) {
-    return null;
-  }
-
-  for (const button of buttons) {
-    const thinkingMs = providerReportedThinkingMsFromButton(button);
-    if (thinkingMs !== null) return thinkingMs;
-  }
-
-  return null;
-}
-
-function modelSlugFromSection(section) {
-  const selector = '[data-message-model-slug]';
-  try {
-    if (section?.matches?.(selector)) return section.getAttribute('data-message-model-slug');
-  } catch (_) {
-    // Fall through to descendants.
-  }
-
-  try {
-    const element = modelSlugElements(section)[0];
-    if (element) return element.getAttribute('data-message-model-slug');
-  } catch (_) {
-    // Ignore malformed or detached provider DOM.
-  }
-
-  return null;
-}
-
-function modelFromThinkingSection(section, fallbackModel = null) {
-  return (
-    normalizeDetectedModel(modelSlugFromSection(section)) ||
-    normalizeDetectedModel(fallbackModel) ||
-    'unknown'
-  );
-}
-
-function sendThinkingMetric(turnId, section, thinkingMs, fallbackModel = null) {
-  const request = chrome.runtime?.sendMessage?.({
-    type: 'thinkingMetric',
-    eventId: turnId,
-    model: modelFromThinkingSection(section, fallbackModel),
-    thinkingMs,
-    source: 'provider-reported',
-  });
-  request?.catch?.(() => {});
-}
-
-function hasPendingChatGptThinkingCapture() {
-  return pendingChatGptThinkingCaptures.length > 0;
-}
-
-function currentChatGptThinkingRoute() {
-  return String(location.pathname || '/');
-}
-
-function isNewChatGptConversationRoute(previousRoute, currentRoute) {
-  if (previousRoute === '/' && /^\/c\/[^/]+/.test(currentRoute)) return true;
-  return previousRoute.startsWith('/g/') && currentRoute.startsWith(`${previousRoute}/c/`);
-}
-
-function captureMatchesCurrentRoute(capture, currentRoute = currentChatGptThinkingRoute()) {
-  if (capture.route === currentRoute) return true;
-  if (
-    capture.canBindNewConversationRoute &&
-    isNewChatGptConversationRoute(capture.route, currentRoute)
-  ) {
-    capture.route = currentRoute;
-    capture.canBindNewConversationRoute = false;
-    return true;
-  }
-  return false;
-}
-
-function isAssistantThinkingSection(section) {
-  const turnType = String(section?.getAttribute?.('data-turn') || '').trim().toLowerCase();
-  if (turnType) return turnType === 'assistant';
-  return modelSlugElements(section).length > 0;
-}
-
-function hasChatGptBusyControl() {
-  try {
-    return [...document.querySelectorAll('button, [role="button"], [data-testid], [aria-label]')]
-      .some(isBusyControl);
-  } catch (_) {
-    return false;
-  }
-}
-
-function pruneChatGptThinkingCaptureState(now = Date.now()) {
-  const currentRoute = currentChatGptThinkingRoute();
-  pendingChatGptThinkingCaptures = pendingChatGptThinkingCaptures
-    .filter((capture) => capture.expiresAt > now && captureMatchesCurrentRoute(capture, currentRoute));
-
-  for (const [turnId, capture] of candidateChatGptThinkingTurnIds.entries()) {
-    if (
-      capture.expiresAt <= now ||
-      !captureMatchesCurrentRoute(capture, currentRoute)
-    ) {
-      candidateChatGptThinkingTurnIds.delete(turnId);
-    }
-  }
-}
-
-function stopChatGptThinkingObserverIfIdle() {
-  if (hasPendingChatGptThinkingCapture() || candidateChatGptThinkingTurnIds.size) return;
-  chatGptThinkingObserver?.disconnect?.();
-  chatGptThinkingObserver = null;
-  if (chatGptThinkingExpiryTimer !== null && typeof clearTimeout === 'function') {
-    clearTimeout(chatGptThinkingExpiryTimer);
-    chatGptThinkingExpiryTimer = null;
-  }
-}
-
-function scheduleChatGptThinkingExpiry() {
-  if (typeof setTimeout !== 'function') return;
-  if (chatGptThinkingExpiryTimer !== null && typeof clearTimeout === 'function') {
-    clearTimeout(chatGptThinkingExpiryTimer);
-    chatGptThinkingExpiryTimer = null;
-  }
-
-  const expirations = [
-    ...pendingChatGptThinkingCaptures.map((capture) => capture.expiresAt),
-    ...[...candidateChatGptThinkingTurnIds.values()].map((capture) => capture.expiresAt),
-  ].filter(Number.isFinite);
-  if (!expirations.length) return;
-
-  const delay = Math.max(0, Math.min(...expirations) - Date.now() + 1);
-  chatGptThinkingExpiryTimer = setTimeout(() => {
-    chatGptThinkingExpiryTimer = null;
-    scanChatGptThinkingSections();
-  }, delay);
-}
-
-function scanChatGptThinkingSections() {
-  if (!supportsChatGptThinkingCapture()) return;
-
-  const now = Date.now();
-  pruneChatGptThinkingCaptureState(now);
-  const sections = chatGptThinkingSections();
-  const responseBusy = hasChatGptBusyControl();
-  if (responseBusy) {
-    for (const capture of pendingChatGptThinkingCaptures) capture.sawBusy = true;
-  }
-
-  for (const section of sections) {
-    const turnId = normalizedThinkingTurnId(section);
-    if (!turnId || seenChatGptThinkingTurnIds.has(turnId)) continue;
-    boundedRemember(seenChatGptThinkingTurnIds, turnId);
-    if (!hasPendingChatGptThinkingCapture() || !isAssistantThinkingSection(section)) continue;
-
-    // A new assistant turn consumes exactly one user-send authorization even
-    // when ChatGPT never exposes a timing label for that response. Keeping the
-    // turn as a candidate lets its finalized label appear later without
-    // authorizing an unrelated future response.
-    const capture = pendingChatGptThinkingCaptures.shift();
-    capture.sawBusy = capture.sawBusy || responseBusy;
-    candidateChatGptThinkingTurnIds.set(turnId, capture);
-  }
-
-  for (const section of sections) {
-    const turnId = normalizedThinkingTurnId(section);
-    const capture = turnId ? candidateChatGptThinkingTurnIds.get(turnId) : null;
-    if (
-      !turnId ||
-      !capture ||
-      reportedChatGptThinkingTurnIds.has(turnId)
-    ) {
-      continue;
-    }
-
-    if (responseBusy) capture.sawBusy = true;
-
-    const thinkingMs = providerReportedThinkingMsFromSection(section);
-    if (thinkingMs === null) {
-      // Once ChatGPT transitions from its stop/cancel state back to idle, an
-      // assistant turn without a timing label is finalized as untimed. This
-      // prevents the observer from living for the full safety timeout.
-      if (capture.sawBusy && !responseBusy) {
-        candidateChatGptThinkingTurnIds.delete(turnId);
-      }
-      continue;
-    }
-
-    sendThinkingMetric(turnId, section, thinkingMs, capture.model);
-    boundedRemember(reportedChatGptThinkingTurnIds, turnId);
-    candidateChatGptThinkingTurnIds.delete(turnId);
-  }
-
-  pruneChatGptThinkingCaptureState(now);
-  stopChatGptThinkingObserverIfIdle();
-  scheduleChatGptThinkingExpiry();
-}
-
-function queueChatGptThinkingScan() {
-  if (!supportsChatGptThinkingCapture() || chatGptThinkingScanQueued) return;
-  chatGptThinkingScanQueued = true;
-  const schedule = typeof queueMicrotask === 'function'
-    ? queueMicrotask
-    : (callback) => setTimeout(callback, 0);
-  schedule(() => {
-    chatGptThinkingScanQueued = false;
-    scanChatGptThinkingSections();
-  });
-}
-
-function startChatGptThinkingObserver() {
-  if (chatGptThinkingObserver || !supportsChatGptThinkingCapture()) return;
-  const Observer = window.MutationObserver || (typeof MutationObserver !== 'undefined' && MutationObserver);
-  const target = document.body || document.documentElement;
-  if (!Observer || !target) return;
-
-  try {
-    chatGptThinkingObserver = new Observer(queueChatGptThinkingScan);
-    chatGptThinkingObserver.observe(target, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-  } catch (_) {
-    chatGptThinkingObserver = null;
-  }
-}
-
-function queueChatGptThinkingCapture() {
-  if (!supportsChatGptThinkingCapture()) return;
-  const now = Date.now();
-  pruneChatGptThinkingCaptureState(now);
-  rememberExistingChatGptThinkingTurnIds();
-  const route = currentChatGptThinkingRoute();
-  pendingChatGptThinkingCaptures.push({
-    expiresAt: now + THINKING_CAPTURE_WINDOW_MS,
-    route,
-    canBindNewConversationRoute: route === '/' || route.startsWith('/g/'),
-    model: detectModel(),
-    sawBusy: hasChatGptBusyControl(),
-  });
-  while (pendingChatGptThinkingCaptures.length > 20) {
-    pendingChatGptThinkingCaptures.shift();
-  }
-  startChatGptThinkingObserver();
-  queueChatGptThinkingScan();
-}
-
-function queueChatGptThinkingCaptureFromDom() {
-  if (chatGptThinkingDomEventGate) return false;
-  chatGptThinkingDomEventGate = true;
-  const releaseGate = () => {
-    chatGptThinkingDomEventGate = false;
-  };
-  if (typeof setTimeout === 'function') setTimeout(releaseGate, 0);
-  else if (typeof queueMicrotask === 'function') queueMicrotask(releaseGate);
-  else releaseGate();
-  queueChatGptThinkingCapture();
-  return true;
-}
-
 // ---------- COUNTING ----------
 let lastTick = 0;
 const throttleMs = 400;
-const domFallbackDelayMs = 1500;
 
 function sessionId() {
   return pageSessionId;
@@ -503,31 +156,10 @@ function tick({
   request?.catch?.(() => {});
 }
 
-function recordDomSend(target) {
-  const root = composerRoot(target);
-  const queuedSend = isQueueControl(activeSendButton(root));
-
-  if (!siteConfig.countViaPageNetwork && !siteConfig.countViaNetwork) {
-    queueChatGptThinkingCaptureFromDom();
-    tick();
-    return;
-  }
-
-  if (pendingDomFallback !== null && !queuedSend) return;
-  queueChatGptThinkingCaptureFromDom();
-  // A queued ChatGPT send has its own response authorization, but the existing
-  // fallback timer still covers the original send. The authoritative
-  // webRequest path counts each queued network request separately.
-  if (pendingDomFallback !== null) return;
-  if (typeof setTimeout !== 'function') {
-    tick({ reason: `${provider}-dom-fallback` });
-    return;
-  }
-
-  pendingDomFallback = setTimeout(() => {
-    pendingDomFallback = null;
-    tick({ reason: `${provider}-dom-fallback` });
-  }, domFallbackDelayMs);
+function recordDomSend() {
+  // Gemini has no supported request interceptor, so its composer remains the
+  // sole DOM counting path. Network providers never infer sends from clicks.
+  tick();
 }
 
 function inComposer(el) {
@@ -680,7 +312,7 @@ if (countDomEvents) {
 // ---------- PAGE COUNTER WIDGET ----------
 
 const PAGE_COUNTER_ID = 'gptandme-page-counter';
-const PAGE_COUNTER_TITLE = 'GPT&Me prompts today';
+const PAGE_COUNTER_TITLE = 'GPTandME prompts today';
 
 let pageCounterEnabled = true;
 let pageCounterCount = 0;
@@ -758,9 +390,9 @@ function buildPageCounterShadow(shadow) {
     }
     .counter {
       align-items: center;
-      background: rgba(17, 24, 39, 0.82);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 999px;
+      background: rgba(27, 46, 37, 0.94);
+      border: 1px solid rgba(158, 215, 180, 0.22);
+      border-radius: 10px;
       box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
       box-sizing: border-box;
       color: #ffffff;
@@ -787,9 +419,9 @@ function buildPageCounterShadow(shadow) {
     }
     @media (prefers-color-scheme: light) {
       .counter {
-        background: rgba(255, 255, 255, 0.86);
-        border-color: rgba(15, 23, 42, 0.12);
-        color: #111827;
+        background: rgba(242, 247, 240, 0.96);
+        border-color: rgba(33, 116, 91, 0.2);
+        color: #20352f;
       }
     }
   `;

@@ -42,12 +42,13 @@ function assertNotIncludes(source, needle, label) {
 const manifest = readJson('manifest.json');
 const packageJson = readJson('package.json');
 const version = manifest.version;
-const targetVersion = '1.5.0';
+const targetVersion = '1.6.0';
 const contentMatches = manifest.content_scripts.flatMap((entry) => entry.matches || []);
 const background = read('background.js');
 const content = read('content.js');
 const inject = read('inject.js');
 const popup = read('popup.js');
+const popupHtml = read('popup.html');
 const shared = read('shared.js');
 
 assert(version === packageJson.version, 'manifest and package versions must match');
@@ -101,32 +102,14 @@ for (const [file, needle] of versionContracts) {
   assert(read(file).includes(needle), `${file} must contain current version text: ${needle}`);
 }
 
-const thinkingDocs = [
-  'provider-reported',
-  'ChatGPT',
-  'CSV',
-  'JSON backup',
-];
+// The focused counter removes fragile displays without discarding historical data.
 for (const file of ['README.md', 'privacy.html', 'docs/index.html', 'docs/support.html', 'docs/release-checklist.md']) {
   const source = read(file);
-  for (const needle of thinkingDocs) {
-    assertIncludes(source, needle, `${file} must disclose v1.5.0 thinking-time contract: ${needle}`);
+  for (const needle of ['ChatGPT', 'CSV', 'JSON backup']) {
+    assertIncludes(source, needle, `${file} must describe the current data contract: ${needle}`);
   }
-  assertMatches(
-    source,
-    /thinking[- ]time|timing aggregates|timing label|average thinking time/i,
-    `${file} must disclose thinking-time behavior`
-  );
-  assertMatches(
-    source,
-    /new (?:ChatGPT )?responses|new responses|after (?:the user|you) sends?|after you send/i,
-    `${file} must disclose that thinking time is for new responses after a user send`
-  );
-  assertMatches(
-    source,
-    /no historical backfill|does not backfill|not backfilled/i,
-    `${file} must disclose no historical backfill`
-  );
+  assertMatches(source, /legacy.*timing|timing.*legacy/i, `${file} must disclose legacy timing preservation`);
+  assertMatches(source, /not backfilled/i, `${file} must disclose no historical backfill`);
 }
 
 for (const file of ['README.md', 'privacy.html', 'docs/index.html']) {
@@ -137,101 +120,58 @@ for (const file of ['README.md', 'privacy.html', 'docs/index.html']) {
 }
 
 for (const file of ['README.md', 'privacy.html']) {
-  const source = read(file);
-  assertIncludes(source, 'Existing permissions are unchanged', `${file} must disclose unchanged permissions`);
+  assertIncludes(read(file), 'Existing permissions are unchanged', `${file} must disclose unchanged permissions`);
 }
+assertIncludes(read('README.md'), 'does not update your installed extension', 'README must distinguish local source from an installed release');
+assertIncludes(read('docs/release-checklist.md'), 'source until publication', 'release checklist must distinguish package checks from publication');
 
-assertIncludes(
-  read('docs/release-checklist.md'),
-  'byThinkingProviderModel[YYYY-MM-DD][provider][model] = { reportedCount, totalMs }',
-  'release checklist must document the storage v3 thinking aggregate key'
-);
-assertIncludes(
-  read('docs/release-checklist.md'),
-  'thinkingMetric',
-  'release checklist must document the thinkingMetric runtime message type'
-);
-assertIncludes(
-  read('docs/release-checklist.md'),
-  'totalMs / reportedCount',
-  'release checklist must document the average calculation'
-);
+assertIncludes(background, 'const STORAGE_SCHEMA_VERSION = 3', 'storage schema must remain v3');
+assertIncludes(background, 'const EXPORT_SCHEMA_VERSION = 3', 'JSON export schema must remain v3');
+for (const key of ['byDate', 'byModel', 'byProviderModel', 'byThinkingProviderModel', 'byHour', 'sessions']) {
+  assertIncludes(background, key, `background must retain historical data: ${key}`);
+}
+assertIncludes(background, 'byThinkingProviderModel: {}', 'storage defaults must preserve legacy thinking aggregates');
+assertIncludes(background, 'recentThinkingEvents: {}', 'storage defaults must preserve legacy thinking deduplication compatibility');
+assertIncludes(background, 'buildExportPayload', 'background must support complete JSON backup');
+assertIncludes(background, "message.type === 'importData'", 'background must support complete JSON restore');
+assertIncludes(shared, 'reportedCount', 'shared normalization must retain reported thinking counts');
+assertIncludes(shared, 'totalMs', 'shared normalization must retain legacy timing totals');
 
-assertIncludes(background, 'const STORAGE_SCHEMA_VERSION = 3', 'storage schema must be v3 for thinking aggregates');
-assertIncludes(background, 'const EXPORT_SCHEMA_VERSION = 3', 'JSON export schema must be v3 for thinking aggregates');
-assertIncludes(background, 'byThinkingProviderModel: {}', 'storage defaults must include thinking aggregates');
-assertIncludes(background, 'recentThinkingEvents: {}', 'storage defaults must include bounded thinking event dedupe');
-assertIncludes(background, 'byThinkingProviderModel', 'background must normalize/export thinking aggregates');
-assertIncludes(background, 'recentThinkingEvents', 'background must retain thinking event dedupe');
-assertIncludes(background, "message.type === 'thinkingMetric'", 'background must handle thinkingMetric messages');
-assertIncludes(background, 'supportedSenderContext(sender)', 'background must derive provider from sender context');
-assertMatches(
-  background,
-  /message\.type\s*===\s*['"]thinkingMetric['"][\s\S]{0,3000}supportedSenderContext\(sender\)/,
-  'thinkingMetric handler must validate the sender context'
-);
+// Old tabs can still send to the background compatibility handler until reloaded.
+// New page scripts must not start measurements or emit thinking-time events.
 assertMatches(
   background,
   /message\.type\s*===\s*['"]thinkingMetric['"][\s\S]{0,1000}parseThinkingMetric\(message,\s*context\)/,
-  'thinkingMetric handler must validate payloads against sender context'
+  'legacy timing compatibility handler must validate its payload'
+);
+assertMatches(
+  background,
+  /message\.type\s*===\s*['"]thinkingMetric['"][\s\S]{0,3000}supportedSenderContext\(sender\)/,
+  'legacy timing compatibility handler must validate the sender'
 );
 assertMatches(
   background,
   /function parseThinkingMetric[\s\S]{0,1000}context\.provider\s*!==\s*['"]chatgpt['"]/,
-  'thinkingMetric handler must be ChatGPT-only in v1.5.0'
+  'legacy timing compatibility must remain ChatGPT-only'
 );
-assertMatches(
-  background,
-  /function parseThinkingMetric[\s\S]{0,1000}message\.source\s*!==\s*['"]provider-reported['"]/,
-  'thinkingMetric handler must require provider-reported source'
-);
-assertMatches(
-  background,
-  /function parseThinkingMetric[\s\S]{0,1000}thinkingMs/,
-  'thinkingMetric handler must validate thinkingMs'
-);
-assertMatches(
-  background,
-  /const MIN_THINKING_MS\s*=\s*(1000|1\s*\*\s*1000)/,
-  'thinkingMetric handler must enforce the 1 second minimum'
-);
-assertMatches(
-  background,
-  /const MAX_THINKING_MS\s*=\s*6\s*\*\s*60\s*\*\s*60\s*\*\s*1000/,
-  'thinkingMetric handler must enforce the 6 hour maximum'
-);
-assert(
-  !/message\.type\s*===\s*['"]thinkingMetric['"][\s\S]{0,3000}message\.provider/.test(background),
-  'thinkingMetric handler must not trust a forged provider from the message'
-);
-
-assertIncludes(content, "type: 'thinkingMetric'", 'content script must emit thinkingMetric messages');
-assertIncludes(content, "source: 'provider-reported'", 'content script must mark thinking metrics as provider-reported');
-assertIncludes(content, 'thinkingMs', 'content script must emit thinkingMs');
-assertMatches(content, /provider\s*={2,3}\s*['"]chatgpt['"]/, 'content thinking detector must be ChatGPT-only');
-assertNotIncludes(inject, 'thinkingMetric', 'thinking metrics must not be emitted from page-world injection');
-assertNotIncludes(inject, 'thinkingMs', 'thinking metrics must not use page-world stream/request cloning');
-assertIncludes(shared, 'reportedCount', 'shared helpers must expose reported thinking counts');
-assertIncludes(shared, 'totalMs', 'shared helpers must expose total thinking milliseconds');
-for (const id of [
-  'thinkingTodayTotal',
-  'thinkingTodayAverage',
-  'thinkingAllTimeTotal',
-  'thinkingAllTimeAverage',
-]) {
-  assertIncludes(read('popup.html'), id, `popup must expose thinking-time metric: ${id}`);
+for (const source of [content, inject]) {
+  assertNotIncludes(source, 'thinkingMetric', 'page scripts must not emit thinkingMetric messages');
+  assertNotIncludes(source, 'thinkingMs', 'page scripts must not collect thinking durations');
 }
-assert(
-  /totalMs\s*\/\s*reportedCount/.test(shared) ||
-    /totalMs\s*\/\s*reportedCount/.test(popup) ||
-    /totalMs\s*\/\s*reportedCount/.test(background),
-  'thinking average must derive from totalMs / reportedCount'
-);
-assertMatches(
-  shared,
-  /date,provider,model,count/,
-  'CSV header must remain prompt counts only'
-);
+for (const id of [
+  'thinkingTodayTotal', 'thinkingTodayAverage', 'thinkingAllTimeTotal',
+  'thinkingAllTimeAverage', 'thinkingSection', 'costSection', 'costToday',
+  'costMonth', 'costTotal', 'last24', 'streak', 'modelBreakdown',
+]) {
+  assertNotIncludes(popupHtml, `id="${id}"`, `removed popup metric must stay absent: ${id}`);
+}
+assert(!/id="[^"\n]*(?:thinking|cost|session|streak|modelBreakdown|last24)[^"\n]*"/i.test(popupHtml), 'removed analytics panels must stay absent');
+assert(!/renderThinking|estimateCost|renderCost|updateCost/i.test(popup), 'popup must not compute removed analytics');
+assertNotIncludes(shared, 'estimateCost', 'shared helpers must not retain the removed API cost estimate');
+for (const id of ['today', 'week', 'month', 'total', 'sparkline', 'providerBreakdown', 'pageCounterToggle', 'grokAccessToggle', 'downloadJson', 'restoreJson', 'downloadCsv', 'importCsv', 'resetToday', 'resetAll']) {
+  assertIncludes(popupHtml, `id="${id}"`, `focused popup must retain: ${id}`);
+}
+assertMatches(shared, /date,provider,model,count/, 'CSV header must remain prompt counts only');
 assertNotIncludes(shared, 'date,provider,model,count,thinking', 'CSV export must not add thinking columns');
 
 for (const file of ['README.md', 'privacy.html', 'docs/index.html', 'docs/support.html']) {
@@ -239,6 +179,9 @@ for (const file of ['README.md', 'privacy.html', 'docs/index.html', 'docs/suppor
   assert(source.includes('Claude Code'), `${file} must disclose the browser-only Claude Code boundary`);
   assert(source.includes('Incognito'), `${file} must disclose the Incognito boundary`);
   assert(source.includes('JSON backup'), `${file} must disclose complete JSON backup behavior`);
+  assertMatches(source, /submission|submitted/i, `${file} must describe submission-based counts`);
+  assertIncludes(source, 'successful response', `${file} must distinguish counting from response success`);
+  assertIncludes(source, 'request endpoint', `${file} must disclose provider-change detection limits`);
 }
 
 for (const file of ['README.md', 'privacy.html', 'docs/support.html']) {

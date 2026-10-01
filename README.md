@@ -4,32 +4,31 @@
 
 <h1 align="center">GPTandME</h1>
 
-<p align="center">
-  A local-first prompt counter for ChatGPT, Claude, Gemini, Perplexity, and Grok.
-</p>
+<p align="center">A simple, local prompt counter for your AI chats.</p>
 
 <p align="center">
-  <a href="https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb"><strong>Install from the Chrome Web Store</strong></a>
+  <a href="https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb">Chrome Web Store</a>
   &middot;
   <a href="https://madanchaollapark.github.io/gptandme/privacy.html">Privacy</a>
   &middot;
   <a href="https://madanchaollapark.github.io/gptandme/support.html">Support</a>
 </p>
 
-GPTandME is a browser-only Chrome extension that counts prompts sent from supported AI chat sites and stores the usage data in the browser. It does not require an account or a GPTandME server.
+GPTandME counts prompts you send on supported browser chat sites. See today's count at a glance, follow your week, and keep your history on your own device. No account or GPTandME server is required.
 
-## What It Shows
+This repository contains the **1.6.0 source update**. A local build is for testing; it does not update your installed extension or confirm publication to the Chrome Web Store.
 
-- Today's prompt count in the extension badge and optional in-page counter.
-- Today, week, month, last 24 hours, streak, total, and session statistics.
-- Today and all-time prompt counts for each supported service: ChatGPT, Claude, Gemini, Perplexity, and Grok.
-- Model breakdowns when the chat site exposes a model label.
-- ChatGPT-only average and total thinking time when ChatGPT exposes a finalized provider-reported timing label for a new response after a user send.
-- An OpenAI API cost proxy based on prompt counts, not actual token usage or billing data.
-- Complete JSON backup/restore plus CSV export/import for dated prompt counts.
-- Diagnostics and reset controls in the popup.
+## What you get
 
-## Supported Sites
+- A prominent daily count, plus this week, this month, and all-time totals.
+- A readable seven-day chart and today/all-time counts by service.
+- Today's count in the extension badge and an optional in-page counter.
+- Collapsed settings, backup/import tools, and diagnostics to keep everyday use focused.
+- Complete JSON backup/restore and CSV export/import for dated prompt counts.
+
+Version 1.6.0 removes API cost estimates and thinking-time displays. It also removes the session, streak, last-24-hours, and model-breakdown panels. The updated page script no longer captures thinking time. Existing counts and legacy timing, model, hourly, and session data remain compatible with JSON backups; the storage and export schemas remain at v3. Reload already-open chat tabs after updating.
+
+## Supported sites
 
 | Service | Hosts |
 | --- | --- |
@@ -37,50 +36,50 @@ GPTandME is a browser-only Chrome extension that counts prompts sent from suppor
 | Claude | `claude.ai` |
 | Gemini | `gemini.google.com` |
 | Perplexity | `perplexity.ai`, `www.perplexity.ai` |
-| Grok | `grok.com` (optional access enabled from the popup) |
+| Grok | `grok.com` (optional access enabled in settings) |
 
-The extension does not run on OpenAI API, billing, documentation, or playground pages.
-It does not count activity from Claude Code, native desktop apps, command-line tools, or direct provider API usage outside those browser chat sites.
+GPTandME counts new prompts sent after it is installed and active. Historical conversations are not backfilled. It does not count Claude Code, native desktop apps, command-line tools, direct API usage, or Chrome Incognito activity. It does not run on API, billing, or documentation sites.
 
-## Install
+On ChatGPT, Claude, Perplexity, and Grok, counting depends on a recognized outgoing user-send request. Request identifiers prevent duplicate counts. Gemini uses send activity from its primary page composer. A count records a submission, not a successful response: a request can count even if the provider later fails. Detection can miss sends if a provider changes its request endpoint or composer; those changes may require an extension update.
 
-Install the published extension from the [Chrome Web Store](https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb).
+## Install or try the update
 
-GPTandME 1.5.0 requires Chrome/Chromium 111 or newer so its early page-context send detector runs in the manifest-declared MAIN world.
+Use the [Chrome Web Store listing](https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb) for the published extension. GPTandME 1.6.0 requires Chrome/Chromium 111 or newer.
 
 To test the current source locally:
 
-1. Clone this repository.
-2. Open `chrome://extensions` in Chrome or another Chromium browser.
-3. Enable **Developer mode**.
-4. Select **Load unpacked** and choose the repository root.
-5. Reload every already-open supported-site tab so the updated content scripts are active.
-6. To count Grok prompts, open the popup, enable optional Grok counting, and reload any already-open Grok tabs.
-7. Send a new prompt on a supported site and confirm the badge increments.
+1. Download or clone this repository.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Select **Load unpacked** and choose the repository root.
+4. Reload every already-open supported chat tab.
+5. Send a new prompt and check that the badge and popup increment.
+6. For Grok, enable optional Grok counting in settings, allow access to grok.com, and reload existing Grok tabs.
 
-Historical prompts are not backfilled.
+Extension storage is tied to its extension ID. Make a JSON backup before changing installations; an unpacked copy may have a different ID and its own empty history.
 
-## Local Usage Data
+## Your data
 
-GPTandME stores aggregate usage locally by date, service/provider, and model label when one is available. The popup shows today's and all-time counts for ChatGPT, Claude, Gemini, Perplexity, and Grok alongside the existing combined totals. Both `perplexity.ai` hosts count toward Perplexity, and both ChatGPT hosts count toward ChatGPT. Version 1.5.0 also stores local-only ChatGPT thinking-time aggregates for new responses observed after the user sends a prompt, but only when ChatGPT exposes a finalized provider-reported timing label. These timing aggregates are stored under `byThinkingProviderModel[YYYY-MM-DD][provider][model] = { reportedCount, totalMs }`, and the displayed average is `totalMs / reportedCount`; untimed prompts are not counted as zero-duration responses. ChatGPT is the only timing provider in 1.5.0.
+Counts are stored by local date and service. Model labels, hourly counts, and bounded session records remain in the underlying data for compatibility and export, even though they are no longer shown as separate panels. Usage recorded before service attribution remains under `unknown`; the extension does not guess which service generated it. Week totals start on Monday, and month totals follow the calendar month.
 
-Session diagnostics are bounded to the 500 most recent page sessions. Deduplication storage is also bounded to 500 opaque provider event IDs for 24 hours, 500 opaque thinking-time event IDs for 24 hours, and 500 supported-host/tab keys for two seconds.
+A **JSON backup** preserves the complete normalized local dataset, including legacy thinking-time aggregates, model/hour/session data, settings, and diagnostics. Restoring a backup **replaces** your current data. Storage and export schema v3 remain unchanged.
 
-Complete JSON backups preserve counts, timing aggregates, hours, sessions, settings, and diagnostics; restoring one replaces the data currently stored. CSV exports remain prompt-count files only: they contain dated counts using the columns `date,provider,model,count` and do not include thinking-time aggregates. CSV imports merge by adding counts, so importing the same file twice duplicates them. CSV files from earlier GPTandME versions that use `date,model,count` remain importable; their provider is recorded as `unknown` because historical provider attribution cannot be reconstructed safely.
+CSV files contain prompt counts only, using `date,provider,model,count`. A CSV import **adds** counts to your current history; importing the same file twice duplicates them. Older `date,model,count` CSV files are still accepted and use provider `unknown`. CSV does not preserve timing, hourly, session, or settings data; use JSON to move a complete history.
+
+Reset today removes today's dated counts and legacy timing aggregates and clears session aggregates and recent deduplication IDs. Older dated totals remain. Reset all removes all usage history. Both actions require confirmation in the popup.
 
 ## Privacy
 
-Prompt counts, dates, service/provider counts, model labels, ChatGPT provider-reported thinking-time aggregates, session statistics, supported-site labels, diagnostics, and preferences stay in `chrome.storage.local`. GPTandME does not store prompt text, response text, raw thinking labels, raw timing samples, or a page's full URL path, and it does not send usage data to an external server. Data leaves the browser only when the user manually downloads a JSON backup or CSV usage file.
+Usage data and preferences stay in `chrome.storage.local`. GPTandME does not store prompt text, response text, raw thinking labels, raw timing samples, or a page's full URL path. It has no analytics or external usage telemetry. You can manually download your data as a JSON backup or CSV file.
 
-Static content scripts run only on the supported HTTPS chat hosts other than Grok. The narrower `host_permissions` list contains only the two ChatGPT hosts required by the local `webRequest` backup detector. Grok is declared as an optional host permission and runs only after the user explicitly enables grok.com access in the popup; this keeps existing installations active during the upgrade. Claude, Perplexity, and enabled Grok counting use an early page-context interceptor to recognize supported send endpoints and opaque request IDs, with DOM detection as a fallback. Prompt text is never emitted to the extension, retained, or transmitted by GPTandME. Version 1.5.0 adds ChatGPT-only provider-reported thinking-time averages and cumulative totals without stream cloning, response text capture, raw label/sample storage, historical backfill, analytics, or external usage telemetry. Existing permissions are unchanged from 1.4.0.
+Existing permissions are unchanged from version 1.5.0. The required host permissions cover the two ChatGPT hosts used by the local request detector. Static scripts cover the other supported chat hosts; Grok scripts run only after optional access is granted. Request detection may inspect outgoing data locally to recognize a user send and its opaque event identifier, but it does not retain or transmit prompt text.
 
-GPTandME declares `incognito: not_allowed`, so Chrome cannot enable it in Incognito mode and private-window activity cannot be combined with regular-profile usage totals.
+The extension keeps bounded local session and deduplication records to avoid duplicate counting. Legacy thinking-time aggregates remain in storage and backups; updated page scripts no longer collect new timing measurements. GPTandME cannot be enabled in Incognito mode.
 
 Read the full [privacy policy](https://madanchaollapark.github.io/gptandme/privacy.html).
 
-## Development
+## Development and release
 
-Requires Node.js 20 or newer plus the standard `zip` and `unzip` commands.
+Requires Node.js 20 or newer and the standard `zip` and `unzip` commands.
 
 ```bash
 npm test
@@ -88,22 +87,19 @@ npm run build
 npm run verify:package
 ```
 
-`npm run build` creates `dist/gptandme.zip`. The build normalizes archive metadata so the same source produces the same ZIP bytes. `npm run verify:package` checks the exact file inventory and confirms that package and manifest versions match.
+The build creates `dist/gptandme.zip` with normalized archive metadata for reproducible bytes. Package verification checks the release contract, exact file inventory, and matching manifest/package versions.
 
-Tagged releases use the pinned GitHub Actions workflow in `.github/workflows/release.yml` to run the full tests, build the ZIP once, create its SHA-256 checksum, attest its build provenance, upload the ZIP plus checksum as one workflow artifact, and publish the same files in a durable GitHub Release. Follow the [release checklist](docs/release-checklist.md) before submitting that exact ZIP to the Chrome Web Store.
+The pinned GitHub Actions release workflow tests the tagged source, builds the ZIP, records its SHA-256 checksum, attests provenance, and publishes those exact files in a GitHub Release. Follow the [release checklist](docs/release-checklist.md) before any Chrome Web Store submission. Documentation in `docs/` is also source material; the public site is maintained in a separate repository.
 
 ## Troubleshooting
 
-- Badge does not change: confirm the current tab is a supported chat host, reload the extension, and then reload the site tab. Updating an unpacked extension does not retrofit scripts into tabs that were already open.
-- Popup values stay at zero: send a new prompt after installation; existing conversations are not imported automatically.
-- A service total is lower than the combined total: usage recorded before service attribution was introduced remains under `unknown` instead of being guessed.
-- Reset today deletes today’s prompt and thinking-time aggregates and also clears session aggregates and recent deduplication IDs; older daily/service/model/timing totals remain.
-- API proxy is low or unpriced: it is an estimate based on available model labels and prompt counts, not token telemetry.
-- ChatGPT thinking time is missing: timing appears only for new ChatGPT responses after you send a prompt when ChatGPT exposes a finalized provider-reported timing label; older conversations and untimed responses are not backfilled or counted as zero.
-- Counts belong to another extension ID: export a CSV from the old popup, then import it into the current extension.
-- Claude Code activity is missing: GPTandME tracks supported browser chat sites only; Claude Code and other native, command-line, or direct API clients are outside its scope.
-- Grok activity is missing: open the popup, turn on optional Grok counting, accept access to grok.com, and reload any Grok tab that was already open.
+- **A send is missing:** confirm you are on a supported chat host, reload the extension, then reload the chat tab. Updates cannot replace content scripts already loaded in a page. If the provider changed its request endpoint or composer, report the affected service; detection may need an extension update.
+- **A failed response still counted:** totals record submitted prompts, not successful answers. A recognized outgoing request can count even if the response fails later.
+- **The popup starts at zero:** only new sends are counted. Check whether you loaded a second extension with a different ID; restore a JSON backup to move complete history.
+- **Service totals do not cover the combined total:** older unattributed usage remains `unknown` rather than being assigned to a service.
+- **Grok stays at zero:** enable its optional access in settings and reload any already-open Grok tabs.
+- **A removed panel is missing:** version 1.6.0 focuses on prompt counts. Existing legacy data remains in JSON backups.
 
-For support, email [chaollapark@gmail.com](mailto:chaollapark@gmail.com) or use the [public issue tracker](https://github.com/MadanChaollaPark/gptandme/issues). Do not include prompt text or conversation URLs.
+For support, email [chaollapark@gmail.com](mailto:chaollapark@gmail.com) or use the [public issue tracker](https://github.com/MadanChaollaPark/gptandme/issues). Include the extension/browser versions and affected service, without prompt text or conversation URLs.
 
-GPTandME is an independent project and is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic, Google, Perplexity, or xAI.
+GPTandME is independent and is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic, Google, Perplexity, or xAI.

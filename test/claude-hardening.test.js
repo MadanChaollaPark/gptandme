@@ -5,11 +5,6 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
-const {
-  TestElement,
-  createContentScriptHarness,
-} = require('./helpers');
-
 const injectSource = fs.readFileSync(
   path.join(__dirname, '..', 'inject.js'),
   'utf8'
@@ -285,81 +280,5 @@ describe('Claude transport and endpoint hardening', () => {
     );
 
     assertClaudeEvents(environment, accepted.map(([, id]) => id));
-  });
-});
-
-function enterEvent(target) {
-  return {
-    target,
-    key: 'Enter',
-    isComposing: false,
-    altKey: false,
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-  };
-}
-
-function deepClaudeComposer(wrapperCount) {
-  const root = new TestElement('form', { 'data-testid': 'composer-root' });
-  const input = new TestElement('div', {
-    'aria-label': 'Write your prompt to Claude',
-    'contenteditable': 'true',
-    'data-testid': 'chat-input',
-  });
-  input.textContent = 'sanitized Claude fixture';
-
-  let editorBranch = input;
-  for (let index = 0; index < wrapperCount; index += 1) {
-    const wrapper = new TestElement('div', {
-      'data-depth': String(index),
-    });
-    wrapper.append(editorBranch);
-    editorBranch = wrapper;
-  }
-
-  const send = new TestElement('button', {
-    'aria-label': 'Send message',
-    'data-testid': 'send-message',
-  });
-  root.append(editorBranch, send);
-  return { input, root };
-}
-
-function assertOneClaudeDomTick(harness) {
-  assert.equal(harness.messages.length, 1);
-  const [message] = plain(harness.messages);
-  assert.equal(message.type, 'tick');
-  assert.equal(message.provider, 'claude');
-  assert.equal(message.reason, 'claude-dom-fallback');
-}
-
-describe('Claude composer hardening', () => {
-  it('finds the semantic composer root beyond twelve ancestors', () => {
-    const harness = createContentScriptHarness({ hostname: 'claude.ai' });
-    const { input, root } = deepClaudeComposer(16);
-    harness.document.body.append(root);
-
-    harness.dispatch('keydown', enterEvent(input));
-
-    assertOneClaudeDomTick(harness);
-  });
-
-  it('does not let an unrelated visible listbox suppress composer Enter', () => {
-    const harness = createContentScriptHarness({ hostname: 'claude.ai' });
-    const { input, root } = deepClaudeComposer(2);
-    const unrelatedListbox = new TestElement('div', {
-      'aria-label': 'Unrelated navigation choices',
-      role: 'listbox',
-    });
-    unrelatedListbox.getBoundingClientRect = () => ({
-      height: 120,
-      width: 240,
-    });
-    harness.document.body.append(root, unrelatedListbox);
-
-    harness.dispatch('keydown', enterEvent(input));
-
-    assertOneClaudeDomTick(harness);
   });
 });

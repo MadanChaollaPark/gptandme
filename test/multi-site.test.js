@@ -57,20 +57,14 @@ describe('SITES config', () => {
     assert.equal(SITES['chat.openai.com'].countViaNetwork, true);
   });
 
-  it('keeps a DOM fallback enabled for ChatGPT UI sends', () => {
-    assert.equal(SITES['chatgpt.com'].domFallback, true);
-    assert.equal(SITES['chat.openai.com'].domFallback, true);
-  });
-
-  it('keeps DOM counting enabled for sites without network payload detection', () => {
-    assert.equal(Boolean(SITES['claude.ai'].countViaNetwork), false);
-    assert.equal(Boolean(SITES['gemini.google.com'].countViaNetwork), false);
-    assert.equal(Boolean(SITES['www.perplexity.ai'].countViaNetwork), false);
-    assert.equal(Boolean(SITES['grok.com'].countViaNetwork), false);
-  });
-
-  it('counts Grok sends via the page-context interceptor with a DOM fallback', () => {
-    assert.equal(SITES['grok.com'].countViaPageNetwork, true);
-    assert.equal(SITES['grok.com'].domFallback, true);
+  it('uses one counting source per provider, without speculative DOM fallback', () => {
+    for (const [host, config] of Object.entries(SITES)) {
+      assert.equal(Boolean(config.domFallback), false, host);
+      if (host === 'gemini.google.com') {
+        assert.equal(Boolean(config.countViaNetwork || config.countViaPageNetwork), false);
+      } else {
+        assert.equal(Boolean(config.countViaNetwork || config.countViaPageNetwork), true, host);
+      }
+    }
   });
 });

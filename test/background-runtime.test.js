@@ -356,7 +356,7 @@ describe('background storage support hooks', () => {
 });
 
 describe('background provider message validation and event dedupe', () => {
-  it('repairs a stale ChatGPT DOM fallback with authoritative network model metadata', async () => {
+  it('ignores stale ChatGPT DOM fallbacks while counting recognized network requests', async () => {
     const env = loadBackground();
     const sender = { tab: { id: 31, url: 'https://chatgpt.com/' } };
 
@@ -367,7 +367,7 @@ describe('background provider message validation and event dedupe', () => {
       sessionId: 'chatgpt:page-private',
       reason: 'chatgpt-dom-fallback',
     }, sender));
-    assert.deepEqual(fallback, { ok: true, counted: true });
+    assert.deepEqual(fallback, { ok: true, counted: false });
 
     const payload = JSON.stringify({
       action: 'next',
@@ -395,7 +395,7 @@ describe('background provider message validation and event dedupe', () => {
     assert.equal(env.storage.byModel[day]['gpt-4o'], undefined);
     assert.equal(env.storage.byProviderModel[day].chatgpt['gpt-5.5'], 1);
     assert.equal(env.storage.sessions['chatgpt:tab-31'].lastModel, 'gpt-5.5');
-    assert.equal(env.storage.lastCountReason, 'chatgpt-network-upgrade');
+    assert.equal(env.storage.lastCountReason, 'chatgpt-network');
   });
 
   it('ignores non-POST and lookalike-host ChatGPT web requests', async () => {
@@ -451,6 +451,7 @@ describe('background provider message validation and event dedupe', () => {
         type: 'tick',
         eventId,
         model: 'sonar',
+        reason: 'perplexity-network',
         sessionId: 'perplexity:page-safe',
       }, sender);
     }
@@ -465,6 +466,7 @@ describe('background provider message validation and event dedupe', () => {
       type: 'tick',
       eventId: 'perplexity:event-1',
       model: 'sonar',
+        reason: 'perplexity-network',
       sessionId: 'perplexity:page-safe',
     }, sender);
     await flushIncrements(restarted);
@@ -497,6 +499,7 @@ describe('background provider message validation and event dedupe', () => {
         type: 'tick',
         eventId: 'perplexity:event-private',
         model: 'sonar',
+        reason: 'perplexity-network',
         sessionId: rawSession,
       },
       { tab: { id: 9, url: 'https://perplexity.ai/search/private-query-words' } }
@@ -518,6 +521,7 @@ describe('background provider message validation and event dedupe', () => {
         type: 'tick',
         eventId: 'claude:event-safe',
         model: 'sonnet',
+        reason: 'claude-network',
         sessionId: '__proto__',
       },
       { tab: { id: 10, url: 'https://claude.ai/new' } }
@@ -570,6 +574,7 @@ describe('serialized background reset mutations', () => {
       type: 'tick',
       eventId: 'claude:in-flight',
       model: 'sonnet',
+        reason: 'claude-network',
       sessionId: 'claude:page-in-flight',
     }, sender);
     const reset = clone(await sendMessage(env, { type: 'resetToday' }));
@@ -590,6 +595,7 @@ describe('serialized background reset mutations', () => {
       type: 'tick',
       eventId: 'claude:before-import',
       model: 'sonnet',
+        reason: 'claude-network',
       sessionId: 'claude:page-before-import',
     }, { tab: { id: 13, url: 'https://claude.ai/new' } });
 
@@ -636,6 +642,7 @@ describe('serialized background reset mutations', () => {
       type: 'tick',
       eventId: 'claude:during-startup',
       model: 'sonnet',
+        reason: 'claude-network',
       sessionId: 'claude:page-startup',
     }, { tab: { id: 14, url: 'https://claude.ai/new' } });
 
@@ -719,5 +726,80 @@ describe('optional Grok content-script access', () => {
     assert.equal(accepted.ok, true);
     assert.equal(accepted.enabled, true);
     assert.equal(env.registeredContentScripts.size, 2);
+  });
+});
+
+
+function chatGptRequest(env, { requestId, messageId, tabId = 41 }) {
+  const message = { author: { role: 'user' }, content: { parts: ['fixture prompt'] } };
+  if (messageId) message.id = messageId;
+  env.chrome.webRequest.onBeforeRequest.listeners[0]({
+    requestId, method: 'POST', tabId,
+    url: 'https://chatgpt.com/backend-api/conversation',
+    requestBody: { raw: [{ bytes: new TextEncoder().encode(JSON.stringify({
+      action: 'next', model: 'gpt-5.5', messages: [message],
+    })).buffer }] },
+  });
+  return flushIncrements(env);
+}
+
+describe('request-only ChatGPT counting', () => {
+  it('counts distinct rapid user messages from the same tab', async () => {
+    const env = loadBackground();
+    await chatGptRequest(env, { requestId: 'request-one', messageId: 'message-one' });
+    await chatGptRequest(env, { requestId: 'request-two', messageId: 'message-two' });
+    assert.equal(env.storage.total, 2);
+  });
+
+  it('uses request IDs when a payload has no user-message ID', async () => {
+    const env = loadBackground();
+    await chatGptRequest(env, { requestId: 'request-one' });
+    await chatGptRequest(env, { requestId: 'request-two' });
+    await chatGptRequest(env, { requestId: 'request-two' });
+    assert.equal(env.storage.total, 2);
+  });
+
+  it('dedupes a retried message across worker restarts and a different request ID', async () => {
+    const env = loadBackground();
+    await chatGptRequest(env, { requestId: 'request-one', messageId: 'message-one' });
+    const restarted = loadBackground({ initialStorage: env.storage });
+    await chatGptRequest(restarted, { requestId: 'retry-request', messageId: 'message-one' });
+    assert.equal(restarted.storage.total, 1);
+  });
+
+  it('ignores old speculative ticks regardless of delay or delivery order', async () => {
+    for (const networkFirst of [true, false]) {
+      const env = loadBackground();
+      let now = Date.now();
+      env.sandbox.Date = class extends Date { static now() { return now; } };
+      const fallback = () => sendMessage(env, {
+        type: 'tick', eventId: 'old-dom', reason: 'chatgpt-dom-fallback',
+      }, { tab: { id: 41, url: 'https://chatgpt.com/' } });
+      if (networkFirst) {
+        await chatGptRequest(env, { requestId: 'request-one' });
+        now += 5 * 60 * 1000;
+        await fallback();
+      } else {
+        await fallback();
+        now += 5 * 60 * 1000;
+        await chatGptRequest(env, { requestId: 'request-one' });
+      }
+      assert.equal(env.storage.total, 1);
+    }
+  });
+
+  it('rejects old DOM fallback ticks from every provider with network detection', async () => {
+    const env = loadBackground({ grokAccessGranted: true });
+    for (const [provider, host] of [['claude', 'claude.ai'], ['perplexity', 'perplexity.ai'], ['grok', 'grok.com']]) {
+      const sender = { tab: { id: 42, url: `https://${host}/` } };
+      const ignored = await sendMessage(env, {
+        type: 'tick', eventId: `${provider}-old`, reason: `${provider}-dom-fallback`,
+      }, sender);
+      assert.equal(ignored.counted, false);
+      await sendMessage(env, {
+        type: 'tick', eventId: `${provider}-network`, reason: `${provider}-network`,
+      }, sender);
+    }
+    assert.equal(env.storage.total, 3);
   });
 });

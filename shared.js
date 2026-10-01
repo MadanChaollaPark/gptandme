@@ -5,22 +5,6 @@
   }
   root.GptAndMeShared = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const PRICING_PROFILE_VERSION = 'openai-api-2026-07-07';
-  const DEFAULT_PROMPT_TOKEN_ESTIMATE = Object.freeze({
-    input: 1000,
-    output: 500,
-  });
-  const MODEL_TOKEN_PRICES_PER_1M = Object.freeze({
-    'gpt-5.5-pro': { input: 30, output: 180 },
-    'gpt-5.5': { input: 5, output: 30 },
-    'gpt-5.4-pro': { input: 30, output: 180 },
-    'gpt-5.4': { input: 2.5, output: 15 },
-    'gpt-5.4-mini': { input: 0.75, output: 4.5 },
-    'gpt-5.4-nano': { input: 0.2, output: 1.25 },
-    'gpt-5.3-codex': { input: 1.75, output: 14 },
-    'gpt-5': { input: 1.25, output: 10 },
-    'chat-latest': { input: 5, output: 30 },
-  });
   const MODEL_ALIASES = Object.freeze({
     'gpt-5-5-pro': 'gpt-5.5-pro',
     'gpt-5-5': 'gpt-5.5',
@@ -65,19 +49,6 @@
   const MAX_RECENT_THINKING_EVENTS = 500;
   const MAX_THINKING_EVENT_ID_LENGTH = 180;
 
-  function pricePerPromptFromTokenRates(rates = {}, estimate = DEFAULT_PROMPT_TOKEN_ESTIMATE) {
-    const input = Number(rates.input || 0) * Number(estimate.input || 0);
-    const output = Number(rates.output || 0) * Number(estimate.output || 0);
-    return (input + output) / 1_000_000;
-  }
-
-  const PRICE_PER_PROMPT = Object.freeze(Object.fromEntries(
-    Object.entries(MODEL_TOKEN_PRICES_PER_1M).map(([model, rates]) => [
-      model,
-      pricePerPromptFromTokenRates(rates),
-    ])
-  ));
-
   const CHATGPT_SEND_BUTTONS = [
     '[data-testid="send-button"]',
     '[data-testid="composer-send-button"]',
@@ -98,7 +69,6 @@
         '[contenteditable="true"]',
       ],
       countViaNetwork: true,
-      domFallback: true,
       hosts: ['chatgpt.com'],
       provider: 'chatgpt',
     },
@@ -111,7 +81,6 @@
         '[contenteditable="true"]',
       ],
       countViaNetwork: true,
-      domFallback: true,
       hosts: ['chat.openai.com'],
       provider: 'chatgpt',
     },
@@ -130,7 +99,6 @@
         '[contenteditable="true"]',
       ],
       countViaPageNetwork: true,
-      domFallback: true,
       hosts: ['claude.ai'],
       provider: 'claude',
     },
@@ -154,7 +122,6 @@
         '[contenteditable="true"]',
       ],
       countViaPageNetwork: true,
-      domFallback: true,
       hosts: ['www.perplexity.ai', 'perplexity.ai'],
       provider: 'perplexity',
     },
@@ -167,7 +134,6 @@
         '[role="textbox"][contenteditable="true"][aria-label="Ask Grok anything"]',
       ],
       countViaPageNetwork: true,
-      domFallback: true,
       hosts: ['grok.com'],
       provider: 'grok',
     },
@@ -655,57 +621,6 @@
     return normalizeModelName(model);
   }
 
-  function priceForModel(model) {
-    const normalized = normalizeModelName(model);
-    const price = PRICE_PER_PROMPT[normalized];
-    return Number.isFinite(price) ? price : null;
-  }
-
-  function estimateCostDetails(modelCounts = {}) {
-    const details = {
-      total: 0,
-      pricedCount: 0,
-      unpricedCount: 0,
-      modelCount: 0,
-      pricingProfileVersion: PRICING_PROFILE_VERSION,
-      assumedInputTokens: DEFAULT_PROMPT_TOKEN_ESTIMATE.input,
-      assumedOutputTokens: DEFAULT_PROMPT_TOKEN_ESTIMATE.output,
-      models: {},
-    };
-
-    for (const [model, countValue] of Object.entries(modelCounts)) {
-      const count = Number(countValue || 0);
-      if (!Number.isFinite(count) || count <= 0) continue;
-
-      const normalized = normalizeModelName(model);
-      const price = priceForModel(normalized);
-      const modelDetails = {
-        count,
-        normalizedModel: normalized,
-        priced: price !== null,
-        unitCost: price,
-        cost: 0,
-      };
-
-      details.modelCount += count;
-      if (price === null) {
-        details.unpricedCount += count;
-      } else {
-        modelDetails.cost = count * price;
-        details.total += modelDetails.cost;
-        details.pricedCount += count;
-      }
-
-      details.models[model] = modelDetails;
-    }
-
-    return details;
-  }
-
-  function estimateCost(modelCounts = {}) {
-    return estimateCostDetails(modelCounts).total;
-  }
-
   function getModelCountsForDate(byDate = {}, byModel = {}, key = todayKey()) {
     const modelCounts = byModel[key] || {};
     const normalized = {};
@@ -1149,10 +1064,6 @@
   }
 
   return {
-    DEFAULT_PROMPT_TOKEN_ESTIMATE,
-    MODEL_TOKEN_PRICES_PER_1M,
-    PRICE_PER_PROMPT,
-    PRICING_PROFILE_VERSION,
     PROVIDERS,
     SITES,
     MAX_RECENT_THINKING_EVENTS,
@@ -1168,8 +1079,6 @@
     buildUsageCsv,
     csvEscape,
     displayModelName,
-    estimateCost,
-    estimateCostDetails,
     getHeatmapColor,
     getMonthTotal,
     getModelCountsForDate,
@@ -1198,7 +1107,6 @@
     parseDateKey,
     parseThinkingDurationMs,
     parseUsageCsv,
-    priceForModel,
     providerForHost,
     shouldCountKey,
     siteConfigForHost,
