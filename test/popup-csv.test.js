@@ -167,3 +167,45 @@ describe('popup CSV merge safety', () => {
     );
   });
 });
+
+describe('CSV record boundaries', () => {
+  it('counts blank rows but not embedded line breaks in CSV error locations', () => {
+    const prefix = 'date,model,count\r\n\r\n2026-02-01,"a\r\nb",2\r\n';
+    const partial = parseUsageCsv(prefix + '2026-02-02,c,');
+    assert.deepEqual(partial.errors, ['Row 4: invalid count']);
+    assert.deepEqual(partial.byDate, { '2026-02-01': 2 });
+    const rejected = parseUsageCsv(prefix + '2026-02-02,"c,1');
+    assert.deepEqual(rejected.errors, ['Row 4: invalid CSV quoting']);
+    assert.deepEqual(rejected.byDate, {});
+  });
+
+  it('rejects ambiguous quotes before prompting, even after a valid row', async () => {
+    for (const row of ['model,"2', 'model,"2"3', 'mo"del,2']) {
+      const harness = createPopupScriptHarness();
+      harness.fireDOMContentLoaded();
+      await harness.selectFile('importCsvInput', 'date,model,count\n2026-02-01,a,1\n2026-02-02,' + row);
+      assert.equal(harness.confirmationMessages.length, 0);
+      assert.match(harness.document.getElementById('importStatus').textContent, /Row 3: .*quot/i);
+      assert.equal(harness.runtimeMessages.some(m => m.type === 'importUsage'), false);
+    }
+  });
+
+  it('keeps quoted headers, escaped quotes, and multiline labels with a BOM and CRLF', () => {
+    const result = parseUsageCsv('\uFEFF"date","model","count"\r\n2026-02-01,"a,\r\n""b""","2"\r\n');
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.byModel, { '2026-02-01': { 'a,\r\n"b"': 2 } });
+  });
+
+  it('warns before merging only the valid rows when columns shift or counts are missing', async () => {
+    const harness = createPopupScriptHarness();
+    harness.fireDOMContentLoaded();
+    await harness.selectFile('importCsvInput', [
+      'date,model,count',
+      '2026-02-01,a,23,2',
+      '2026-02-01,a,',
+      '2026-02-01,a,3',
+    ].join('\n'));
+    assert.match(harness.confirmationMessages[0], /Merge 3 prompts.*2 row.*skipped/);
+    assert.match(harness.document.getElementById('importStatus').textContent, /Merged 3 prompts/);
+  });
+});

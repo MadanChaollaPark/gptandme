@@ -17,32 +17,19 @@ const {
   siteConfigForHost,
   sumCounts,
   todayKey,
+  validateBackup,
 } = shared;
 
-const STORAGE_DEFAULTS = {
+// Read one snapshot for both the dashboard and diagnostics. Full history
+// (including sessions and legacy metrics) is only needed for backups.
+const DISPLAY_DEFAULTS = {
   byDate: {},
-  byModel: {},
   byProviderModel: {},
-  byThinkingProviderModel: {},
-  byHour: {},
-  sessions: {},
-  total: 0,
   showPageCounter: true,
   lastCountedAt: null,
   lastCountReason: null,
-  lastCountSite: null,
-  lastCountModel: null,
-  lastCountSessionId: null,
-  lastSeenAt: null,
-  lastSeenSite: null,
-  extensionVersion: null,
-  storageSchemaVersion: null,
-  lastIncrementKey: null,
-  lastIncrementAt: 0,
-  recentEvents: {},
-  recentThinkingEvents: {},
 };
-const SUPPORTED_BACKUP_SCHEMA_VERSION = 3;
+let displayRequest = 0;
 const GROK_ORIGIN = 'https://grok.com/*';
 function pluralize(count, singular, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -186,25 +173,6 @@ function renderDiagnostics(data = {}) {
   setText('lastCounted', formatTime(lastCounted?.at));
   setText('lastReason', formatReason(lastCounted?.reason));
   setText('version', getDisplayVersion(data));
-}
-
-function requestBackgroundStatus(callback) {
-  if (!chrome.runtime?.sendMessage) {
-    callback(null);
-    return;
-  }
-
-  try {
-    chrome.runtime.sendMessage({ type: 'getStatus' }, (response) => {
-      if (chrome.runtime?.lastError || !response?.ok || !response.status) {
-        callback(null);
-        return;
-      }
-      callback(response.status);
-    });
-  } catch (_) {
-    callback(null);
-  }
 }
 
 function pageCounterToggle() {
@@ -427,9 +395,12 @@ function updateActiveTabStatus() {
 }
 
 function updateDisplay() {
-  chrome.storage.local.get(STORAGE_DEFAULTS, (data) => {
-    if (chrome.runtime?.lastError || !data) {
-      setOperationStatus(chrome.runtime?.lastError?.message || 'Could not load your counts. Reopen the popup to try again.', 'error');
+  const request = ++displayRequest;
+  chrome.storage.local.get(DISPLAY_DEFAULTS, (data) => {
+    const error = chrome.runtime?.lastError;
+    if (request !== displayRequest) return;
+    if (error || !data) {
+      setOperationStatus(error?.message || 'Could not load your counts. Reopen the popup to try again.', 'error');
       return;
     }
     const todayDate = todayKey();
@@ -449,9 +420,6 @@ function updateDisplay() {
     if (toggle) toggle.checked = data.showPageCounter !== false;
     renderSparkline(getRecentDays(byDate, 7));
     updateProviderBreakdown({ ...data, byDate }, todayDate);
-    requestBackgroundStatus((status) => {
-      if (status) renderDiagnostics(status);
-    });
   });
 }
 
@@ -534,6 +502,7 @@ function importCsvText(text) {
       : ' No imported dates currently overlap.';
     const confirmed = askForConfirmation(
       `Merge ${pluralize(importedTotal, 'prompt')} into existing data?` +
+      (parsed.errors.length ? ` ${parsed.errors.length} row(s) will be skipped. ${parsed.errors[0]}.` : '') +
       `${overlapMessage} CSV imports add counts and cannot detect a previously imported file. ` +
       'Importing the same CSV again duplicates its counts.'
     );
@@ -563,35 +532,7 @@ function parseJsonBackup(text) {
     throw new Error('Backup is not valid JSON.');
   }
 
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('Backup must contain a JSON object.');
-  }
-  if (
-    payload.schemaVersion !== undefined &&
-    (!Number.isSafeInteger(Number(payload.schemaVersion)) || Number(payload.schemaVersion) < 1)
-  ) {
-    throw new Error('Backup has an invalid schema version.');
-  }
-  if (Number(payload.schemaVersion || 0) > SUPPORTED_BACKUP_SCHEMA_VERSION) {
-    throw new Error('Backup was created by a newer GPTandME version. Update the extension first.');
-  }
-
-  const data = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
-    ? payload.data
-    : payload;
-  const recognizableKeys = [
-    'byDate',
-    'byModel',
-    'byProviderModel',
-    'byThinkingProviderModel',
-    'byHour',
-    'sessions',
-    'total',
-  ];
-  if (!recognizableKeys.some((key) => Object.hasOwn(data, key))) {
-    throw new Error('This does not look like a GPTandME backup.');
-  }
-  return { payload, data };
+  return { payload, data: validateBackup(payload) };
 }
 
 function restoreJsonText(text) {
@@ -673,23 +614,7 @@ function startPopup() {
   }
 
   chrome.storage.onChanged.addListener((changes, namespace) => {
-    if (
-      namespace === 'local' &&
-      (
-        changes.byDate ||
-        changes.total ||
-        changes.byModel ||
-        changes.byProviderModel ||
-        changes.byThinkingProviderModel ||
-        changes.byHour ||
-        changes.sessions ||
-        changes.showPageCounter ||
-        changes.lastCountedAt ||
-        changes.lastCountReason ||
-        changes.lastSeenSite ||
-        changes.lastSeenAt
-      )
-    ) {
+    if (namespace === 'local' && Object.keys(changes).some(key => Object.hasOwn(DISPLAY_DEFAULTS, key))) {
       updateDisplay();
     }
   });

@@ -279,7 +279,7 @@
   }
 
   function isUserSendPayload(payload) {
-    if (!payload) return false;
+    if (!isPlainObject(payload)) return false;
     if (payload.action && payload.action !== 'next') return false;
 
     const messages = Array.isArray(payload.messages)
@@ -863,7 +863,7 @@
   function csvEscape(value) {
     let text = String(value ?? '');
     if (/^[=+\-@]/.test(text)) text = `'${text}`;
-    if (!/[",\n]/.test(text)) return text;
+    if (!/[",\r\n]/.test(text)) return text;
     return `"${text.replaceAll('"', '""')}"`;
   }
 
@@ -890,6 +890,17 @@
     let row = [];
     let cell = '';
     let quoted = false;
+    let closedQuote = false;
+    let rowNumber = 1;
+    const quoteError = () => ({ error: `Row ${rowNumber}: invalid CSV quoting` });
+    function finishRow() {
+      row.push(cell.trim());
+      if (row.some(value => value.length > 0)) rows.push({ rowNumber, cells: row });
+      rowNumber += 1;
+      row = [];
+      cell = '';
+      closedQuote = false;
+    }
 
     for (let index = 0; index < text.length; index += 1) {
       const char = text[index];
@@ -899,28 +910,29 @@
           index += 1;
         } else if (char === '"') {
           quoted = false;
+          closedQuote = true;
         } else {
           cell += char;
         }
-      } else if (char === '"' && cell === '') {
+      } else if (char === '"') {
+        if (cell || closedQuote) return quoteError();
         quoted = true;
       } else if (char === ',') {
+        closedQuote = false;
         row.push(cell.trim());
         cell = '';
       } else if (char === '\n' || char === '\r') {
         if (char === '\r' && text[index + 1] === '\n') index += 1;
-        row.push(cell.trim());
-        if (row.some((value) => value.length > 0)) rows.push(row);
-        row = [];
-        cell = '';
+        finishRow();
       } else {
+        if (closedQuote) return quoteError();
         cell += char;
       }
     }
 
-    row.push(cell.trim());
-    if (row.some((value) => value.length > 0)) rows.push(row);
-    return rows;
+    if (quoted) return quoteError();
+    finishRow();
+    return { rows };
   }
 
   function parseUsageCsv(text = '') {
@@ -933,7 +945,9 @@
     if (source.length > 5 * 1024 * 1024) {
       return { byDate, byModel, byProviderModel, errors: ['CSV is too large'] };
     }
-    const rows = parseCsvRows(source);
+    // A broken quote can absorb subsequent rows. Do not offer a partial merge.
+    const { rows, error } = parseCsvRows(source.replace(/^\uFEFF/, ''));
+    if (error) return { byDate, byModel, byProviderModel, errors: [error] };
 
     if (rows.length === 0) {
       return { byDate, byModel, byProviderModel, errors: ['CSV is empty'] };
@@ -943,7 +957,7 @@
       return { byDate, byModel, byProviderModel, errors: ['CSV has too many rows'] };
     }
 
-    const header = rows[0].map((value) => value.toLowerCase());
+    const header = rows[0].cells.map((value) => value.toLowerCase());
     const dateIndex = header.indexOf('date');
     const providerIndex = Math.max(header.indexOf('provider'), header.indexOf('site'));
     const modelIndex = header.indexOf('model');
@@ -954,8 +968,11 @@
     }
 
     for (let i = 1; i < rows.length; i += 1) {
-      const rowNumber = i + 1;
-      const cells = rows[i];
+      const { rowNumber, cells } = rows[i];
+      if (cells.length !== header.length) {
+        errors.push(`Row ${rowNumber}: unexpected number of columns`);
+        continue;
+      }
       const date = cells[dateIndex];
       const provider = providerIndex === -1
         ? 'unknown'
@@ -967,7 +984,7 @@
         errors.push(`Row ${rowNumber}: invalid date`);
         continue;
       }
-      if (!Number.isSafeInteger(count) || count < 0) {
+      if (!cells[countIndex] || !Number.isSafeInteger(count) || count < 0) {
         errors.push(`Row ${rowNumber}: invalid count`);
         continue;
       }
@@ -997,6 +1014,75 @@
 
   function sumCounts(byDate = {}) {
     return Object.values(byDate).reduce((sum, count) => sum + Number(count || 0), 0);
+  }
+
+  // Restore replaces the entire store. Validate the source of truth before
+  // the more permissive migration helpers can discard damaged counts.
+  function validateBackup(payload) {
+    if (!isPlainObject(payload)) throw new Error('Backup must contain a JSON object.');
+    const data = Object.hasOwn(payload, 'data') ? payload.data : payload;
+    if (!isPlainObject(data) || !isPlainObject(data.byDate)) {
+      throw new Error('Backup must contain dated GPTandME counts.');
+    }
+    const validCount = value => (
+      (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) &&
+      Number.isSafeInteger(Number(value)) && Number(value) >= 0
+    );
+    for (const version of [payload.schemaVersion, payload.storageSchemaVersion, data.storageSchemaVersion]) {
+      if (version === undefined) continue;
+      if (!validCount(version) || Number(version) < 1) throw new Error('Backup has an invalid schema version.');
+      if (Number(version) > 3) {
+        throw new Error('Backup was created by a newer GPTandME version. Update the extension first.');
+      }
+    }
+    let total = 0;
+    for (const [date, count] of Object.entries(data.byDate)) {
+      if (!parseDateKey(date) || !validCount(count) || !Number.isSafeInteger(total + Number(count))) {
+        throw new Error('Backup contains an invalid date or prompt count.');
+      }
+      total += Number(count);
+    }
+    if (data.total !== undefined && (!validCount(data.total) || Number(data.total) !== total)) {
+      throw new Error('Backup total does not match its dated prompt counts.');
+    }
+    for (const key of ['byModel', 'byProviderModel', 'byThinkingProviderModel', 'byHour', 'sessions']) {
+      if (data[key] !== undefined && !isPlainObject(data[key])) {
+        throw new Error(`Backup contains invalid ${key} data.`);
+      }
+    }
+    // Legacy exports may have only partial breakdowns. Missing attribution
+    // is fine, but a malformed or excessive breakdown would be discarded.
+    for (const key of ['byModel', 'byProviderModel']) {
+      const invalid = new Error(`Backup contains invalid ${key} counts.`);
+      for (const [date, day] of Object.entries(data[key] || {})) {
+        if (!parseDateKey(date) || !isPlainObject(day)) throw invalid;
+        let remaining = Number(data.byDate[date] || 0);
+        // A model overrun would make normalization drop all providers for this day.
+        const remainingByModel = key === 'byProviderModel'
+          ? getModelCountsForDate(data.byDate, data.byModel, date)
+          : null;
+        for (const models of key === 'byModel' ? [day] : Object.values(day)) {
+          if (!isPlainObject(models)) throw invalid;
+          for (const [model, count] of Object.entries(models)) {
+            if (!validCount(count) || Number(count) > remaining) throw invalid;
+            remaining -= Number(count);
+            if (remainingByModel) {
+              const name = safeStorageKey(model);
+              const available = safeCount(remainingByModel[name]);
+              if (Number(count) > available) throw invalid;
+              remainingByModel[name] = available - Number(count);
+            }
+          }
+        }
+      }
+    }
+    for (const [hour, count] of Object.entries(data.byHour || {})) {
+      const match = /^(\d{4}-\d{2}-\d{2})-(\d{2})$/.exec(hour);
+      if (!match || !parseDateKey(match[1]) || Number(match[2]) > 23 || !validCount(count)) {
+        throw new Error('Backup contains invalid hourly counts.');
+      }
+    }
+    return data;
   }
 
   function mergeUsageData(current = {}, imported = {}) {
@@ -1114,5 +1200,6 @@
     thinkingAverageMs,
     formatThinkingDuration,
     todayKey,
+    validateBackup,
   };
 });

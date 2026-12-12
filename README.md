@@ -65,6 +65,8 @@ A **JSON backup** preserves the complete normalized local dataset, including leg
 
 CSV files contain prompt counts only, using `date,provider,model,count`. A CSV import **adds** counts to your current history; importing the same file twice duplicates them. Older `date,model,count` CSV files are still accepted and use provider `unknown`. CSV does not preserve timing, hourly, session, or settings data; use JSON to move a complete history.
 
+Malformed quoting rejects the entire CSV and leaves your history unchanged. If only individual rows are invalid, the popup shows how many rows it will skip and the first error before you confirm the merge.
+
 Reset today removes today's dated counts and legacy timing aggregates and clears session aggregates and recent deduplication IDs. Older dated totals remain. Reset all removes all usage history. Both actions require confirmation in the popup.
 
 ## Privacy
