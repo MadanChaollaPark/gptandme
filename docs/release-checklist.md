@@ -1,6 +1,6 @@
 # GPTandME release checklist
 
-The 1.6.0 update is source until publication is independently confirmed. A local ZIP is a testing artifact; the Chrome Web Store release artifact must come from the tagged GitHub Actions run.
+The 1.6.1 update is source until publication is independently confirmed. A local ZIP is a testing artifact; the Chrome Web Store release artifact must come from the tagged GitHub Actions run.
 
 ## 1. Align source and documentation
 
@@ -24,9 +24,10 @@ npm run verify:package
 
 Confirm the tests, release contract, and exact package inventory pass. Record the ZIP SHA-256. Local success confirms the source/package checks, not a published or installed build.
 
-For version 1.6.0, verify:
+For version 1.6.1, verify:
 
 - An existing v3 dataset keeps its dated totals, provider/model attribution, `byHour`, `sessions`, and `byThinkingProviderModel[YYYY-MM-DD][provider][model] = { reportedCount, totalMs }` during normal loading and JSON backup/restore. Bounded normalization still applies to diagnostics and sessions.
+- Malformed CSV quoting and invalid JSON backups leave current counts intact. Valid CSV imports and historical JSON backups still work. Check ChatGPT retry deduplication and overlapping popup refreshes.
 - JSON restore replaces data only after confirmation. CSV import adds counts and warns that importing twice duplicates them. Legacy CSV and pre-v3 JSON backups remain compatible.
 - Updated `content.js` does not emit `thinkingMetric` or inspect thinking-time labels. The background compatibility handler can still accept messages from old scripts in tabs that have not reloaded; verify after reloading all chat tabs.
 - For ChatGPT, Claude, Perplexity, and Grok, clicks or keypresses without a recognized user-send request do not count. The same request identifier counts once. There is no speculative DOM fallback or intent ledger for these providers. Confirm Gemini's primary composer still counts sends.

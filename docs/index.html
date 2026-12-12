@@ -33,7 +33,7 @@
       </nav>
     </header>
     <main>
-      <p class="note">Documentation for source version 1.6.0. A local build does not confirm that this version is published in the Chrome Web Store.</p>
+      <p class="note">Documentation for source version 1.6.1. A local build does not confirm that this version is published in the Chrome Web Store.</p>
       <h2>Your day, at a glance</h2>
       <p>GPTandME counts prompts you send on supported browser chat sites. Open the popup to see today's total, your week and month, and your all-time history. A seven-day chart makes your recent activity easy to read, and a service breakdown shows where your prompts went.</p>
       <ul>
@@ -43,8 +43,10 @@
         <li>Settings, diagnostics, and data controls tucked into expandable sections.</li>
         <li>Complete JSON backup/restore and dated-count CSV export/import.</li>
       </ul>
+      <h2>What changed in 1.6.1</h2>
+      <p>ChatGPT counting handles more send formats and avoids counting retries twice. The popup keeps the newest totals when reads overlap. CSV import and JSON restore now catch malformed data before it changes saved history.</p>
       <h2>A more focused counter</h2>
-      <p>Version 1.6.0 removes API cost estimates, thinking-time displays, and the session, streak, last-24-hours, and model-breakdown panels. The updated page script no longer captures thinking time. Existing counts and legacy timing, model, hourly, and session data remain in JSON backups. Reload already-open chat tabs after updating.</p>
+      <p>Version 1.6.0 removed API cost estimates, thinking-time displays, and the session, streak, last-24-hours, and model-breakdown panels. The updated page script no longer captures thinking time. Existing counts and legacy timing, model, hourly, and session data remain in JSON backups. Reload already-open chat tabs after updating.</p>
       <h2>Supported services</h2>
       <p>Count prompts on ChatGPT, Claude, Gemini, Perplexity, and optionally Grok. Turn on Grok access in settings and reload existing Grok tabs to start counting there. Chrome/Chromium 111 or newer is required.</p>
       <p>Only new sends are counted; historical conversations are not backfilled. GPTandME does not count Claude Code, native desktop apps, command-line tools, direct provider API clients, or Chrome Incognito activity.</p>

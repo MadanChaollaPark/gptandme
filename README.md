@@ -16,7 +16,7 @@
 
 GPTandME counts prompts you send on supported browser chat sites. See today's count at a glance, follow your week, and keep your history on your own device. No account or GPTandME server is required.
 
-This repository contains the **1.6.0 source update**. A local build is for testing; it does not update your installed extension or confirm publication to the Chrome Web Store.
+This repository contains the **1.6.1 source update**. A local build is for testing; it does not update your installed extension or confirm publication to the Chrome Web Store.
 
 ## What you get
 
@@ -26,7 +26,9 @@ This repository contains the **1.6.0 source update**. A local build is for testi
 - Collapsed settings, backup/import tools, and diagnostics to keep everyday use focused.
 - Complete JSON backup/restore and CSV export/import for dated prompt counts.
 
-Version 1.6.0 removes API cost estimates and thinking-time displays. It also removes the session, streak, last-24-hours, and model-breakdown panels. The updated page script no longer captures thinking time. Existing counts and legacy timing, model, hourly, and session data remain compatible with JSON backups; the storage and export schemas remain at v3. Reload already-open chat tabs after updating.
+Version 1.6.1 improves ChatGPT send counting, keeps the popup from showing stale totals, and checks CSV imports and JSON restores before they change saved history.
+
+Version 1.6.0 removed API cost estimates and thinking-time displays. It also removed the session, streak, last-24-hours, and model-breakdown panels. The updated page script no longer captures thinking time. Existing counts and legacy timing, model, hourly, and session data remain compatible with JSON backups; the storage and export schemas remain at v3. Reload already-open chat tabs after updating.
 
 ## Supported sites
 
@@ -44,7 +46,7 @@ On ChatGPT, Claude, Perplexity, and Grok, counting depends on a recognized outgo
 
 ## Install or try the update
 
-Use the [Chrome Web Store listing](https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb) for the published extension. GPTandME 1.6.0 requires Chrome/Chromium 111 or newer.
+Use the [Chrome Web Store listing](https://chromewebstore.google.com/detail/jkejkpkndbbkfjpbjecbaldjgnhjiilf?utm_source=item-share-cb) for the published extension. GPTandME 1.6.1 requires Chrome/Chromium 111 or newer.
 
 To test the current source locally:
 

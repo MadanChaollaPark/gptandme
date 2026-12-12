@@ -25,28 +25,28 @@
   <body>
     <header>
       <h1>Privacy policy</h1>
-      <p><strong>GPTandME</strong> · Last updated: 2026-10-01</p>
-      <p class="muted">Version 1.6.0 source policy. Publication of this source does not confirm a Chrome Web Store release.</p>
+      <p><strong>GPTandME</strong> · Last updated: 2026-12-12</p>
+      <p class="muted">Version 1.6.1 source policy. Publication of this source does not confirm a Chrome Web Store release.</p>
     </header>
     <main>
       <h2>Local data handling</h2>
       <p>GPTandME counts prompts on supported browser chat sites and keeps usage data on your device in <code>chrome.storage.local</code>. It does not transmit, sell, or share that data, and it has no analytics, advertising, tracking services, or GPTandME server.</p>
       <h2>Data stored</h2>
       <p>Stored data includes dated prompt counts, per-service counts, model labels when available, hourly/session counts, preferences, and diagnostics such as the last counted time, detection source, and supported host. The popup focuses on today, week, month, all-time, seven-day activity, and service totals.</p>
-      <p>Legacy ChatGPT thinking-time aggregates from older versions remain stored by date, provider, and model as reported count plus total milliseconds. Version 1.6.0 removes thinking-time displays and collection from updated page scripts. Reload already-open chat tabs after updating; previously loaded scripts remain active until those pages reload. Legacy model, timing, hourly, and session data remains compatible with JSON backup/restore.</p>
+      <p>Legacy ChatGPT thinking-time aggregates from older versions remain stored by date, provider, and model as reported count plus total milliseconds. Version 1.6.0 removed thinking-time displays and collection from updated page scripts. Reload already-open chat tabs after updating; previously loaded scripts remain active until those pages reload. Legacy model, timing, hourly, and session data remains compatible with JSON backup/restore.</p>
       <p>Session records are limited to the 500 most recent page sessions. Deduplication records are limited to 500 opaque provider event identifiers for 24 hours, 500 legacy thinking-time event identifiers for 24 hours, and 500 short-lived supported-host/tab keys for two seconds. Expired entries are pruned during maintenance or the next write. Reset controls clear those records.</p>
       <h2>Prompt content</h2>
       <p>To recognize user sends and avoid duplicate counts, the extension may inspect outgoing request data locally and read an opaque request identifier or model label. Only non-content metadata is emitted to the extension. GPTandME does not store prompt text, response text, raw thinking labels, raw timing samples, or a page's full URL path, and does not send prompt text anywhere. It does not clone response streams. Historical conversations are not backfilled.</p>
       <p>On ChatGPT, Claude, Perplexity, and Grok, counts require a recognized outgoing user-send request and use request identifiers for deduplication. Gemini uses send activity from its primary page composer. A count records a submission, not a successful response. Detection can miss sends if a provider changes its request endpoint or composer, and may require an extension update.</p>
       <h2>Where counts appear</h2>
-      <p>The extension badge shows today's count. The popup shows prompt totals and a service breakdown. An optional counter appears inside a closed shadow root on supported chat pages. Version 1.6.0 removes the API cost proxy and the thinking-time, session, streak, last-24-hours, and model-breakdown panels.</p>
+      <p>The extension badge shows today's count. The popup shows prompt totals and a service breakdown. An optional counter appears inside a closed shadow root on supported chat pages. Version 1.6.0 removed the API cost proxy and the thinking-time, session, streak, last-24-hours, and model-breakdown panels.</p>
       <h2>Backups and CSV files</h2>
       <p>A manually downloaded JSON backup preserves the complete normalized local dataset, including legacy timing aggregates, model/hour/session data, preferences, and diagnostics. Restoring a JSON backup replaces the currently stored dataset. Storage and export schemas remain at v3.</p>
       <p>CSV exports contain dated prompt counts using <code>date,provider,model,count</code>. CSV imports add counts; importing the same file twice duplicates them. Legacy <code>date,model,count</code> files remain importable with provider <code>unknown</code>. CSV does not include timing, hourly, session, or settings data. GPTandME provides these downloads only when you request them in the popup.</p>
       <h2>Supported hosts</h2>
       <p>Page scripts run only on the supported HTTPS chat hosts: chatgpt.com, chat.openai.com, claude.ai, gemini.google.com, perplexity.ai, www.perplexity.ai, and optionally grok.com. GPTandME does not count Claude Code, native desktop apps, command-line tools, direct API clients, or unrelated websites.</p>
       <h2>Permissions</h2>
-      <p>Existing permissions are unchanged from version 1.5.0.</p>
+      <p>Existing permissions are unchanged from version 1.6.0.</p>
       <ul>
         <li><strong>storage</strong> saves counts and preferences locally.</li>
         <li><strong>webRequest</strong> supplies a local backup detector for ChatGPT sends.</li>

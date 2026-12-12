@@ -42,7 +42,7 @@ function assertNotIncludes(source, needle, label) {
 const manifest = readJson('manifest.json');
 const packageJson = readJson('package.json');
 const version = manifest.version;
-const targetVersion = '1.6.0';
+const targetVersion = '1.6.1';
 const contentMatches = manifest.content_scripts.flatMap((entry) => entry.matches || []);
 const background = read('background.js');
 const content = read('content.js');
