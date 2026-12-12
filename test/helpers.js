@@ -468,6 +468,11 @@ function createPopupScriptHarness(storageData = {}, options = {}) {
       storage: {
         local: {
           get(defaults, callback) {
+            if (options.pendingReads) {
+              const snapshot = { ...defaults, ...storageData };
+              options.pendingReads.push(() => callback(snapshot));
+              return;
+            }
             if (options.storageReadError) sandbox.chrome.runtime.lastError = { message: options.storageReadError };
             callback(options.storageReadError ? undefined : { ...defaults, ...storageData });
             delete sandbox.chrome.runtime.lastError;

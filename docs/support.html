@@ -47,6 +47,7 @@
       <h2>Keep or move your history</h2>
       <p>Open <strong>Backups &amp; data</strong> and download a JSON backup before changing installations. A JSON backup preserves the complete normalized local dataset; restoring one replaces current data. Different extension IDs have separate storage, so an unpacked copy can start with empty history even when the Store extension has counts.</p>
       <p>CSV files contain dated prompt counts using <code>date,provider,model,count</code>. Imports add counts to existing history, and importing the same file twice duplicates them. Older <code>date,model,count</code> files are supported with provider <code>unknown</code>. CSV does not preserve timing, hourly, session, or settings data.</p>
+      <p>Malformed quoting rejects the entire CSV and leaves your history unchanged. If only individual rows are invalid, the popup shows how many rows it will skip and the first error before you confirm the merge.</p>
       <p>Usage recorded before service attribution stays under <code>unknown</code>; GPTandME does not guess its original service.</p>
       <h2>Reset controls</h2>
       <p>Reset today removes today's dated counts and legacy timing aggregates, and clears session aggregates and recent deduplication IDs. Older dated totals remain. Reset all removes all usage history. Both controls ask for confirmation.</p>

@@ -730,13 +730,13 @@ describe('optional Grok content-script access', () => {
 });
 
 
-function chatGptRequest(env, { requestId, messageId, tabId = 41 }) {
+function chatGptRequest(env, { requestId, messageId, tabId = 41, payload }) {
   const message = { author: { role: 'user' }, content: { parts: ['fixture prompt'] } };
   if (messageId) message.id = messageId;
   env.chrome.webRequest.onBeforeRequest.listeners[0]({
     requestId, method: 'POST', tabId,
     url: 'https://chatgpt.com/backend-api/conversation',
-    requestBody: { raw: [{ bytes: new TextEncoder().encode(JSON.stringify({
+    requestBody: { raw: [{ bytes: new TextEncoder().encode(JSON.stringify(payload || {
       action: 'next', model: 'gpt-5.5', messages: [message],
     })).buffer }] },
   });
@@ -765,6 +765,46 @@ describe('request-only ChatGPT counting', () => {
     const restarted = loadBackground({ initialStorage: env.storage });
     await chatGptRequest(restarted, { requestId: 'retry-request', messageId: 'message-one' });
     assert.equal(restarted.storage.total, 1);
+  });
+
+  it('never borrows an older user ID for a new message without one', async () => {
+    const env = loadBackground();
+    const history = { role: 'user', id: 'old-id', content: 'older fixture' };
+    for (const requestId of ['one', 'two', 'two']) {
+      const payload = { messages: [history, { role: 'user', content: 'new fixture' }] };
+      await chatGptRequest(env, { requestId, payload });
+    }
+    assert.equal(env.storage.total, 2);
+    assert.equal(env.storage.byProviderModel[shared.todayKey()].chatgpt.unknown, 2);
+  });
+
+  it('uses request IDs when input ends in an unlabelled part after an older turn', async () => {
+    const env = loadBackground();
+    const input = [{ role: 'user', id: 'old-id', content: 'older fixture' }, 'next fixture'];
+    for (const requestId of ['one', 'two', 'two']) {
+      await chatGptRequest(env, { requestId, payload: { input } });
+    }
+    assert.equal(env.storage.total, 2);
+  });
+
+  it('falls back to the request ID for unusable Responses message IDs', async () => {
+    for (const id of [' \t ', ' __proto__ ', {}, ['id'], true]) {
+      const env = loadBackground();
+      const payload = { input: [{ role: 'user', id, content: 'fixture' }] };
+      for (const requestId of ['one', 'two', 'two']) {
+        await chatGptRequest(env, { requestId, payload });
+      }
+      assert.equal(env.storage.total, 2, JSON.stringify(id));
+    }
+  });
+
+  it('dedupes responses-style user input across requests and ignores primitive JSON', async () => {
+    const env = loadBackground();
+    const payload = { input: [{ role: 'user', id: 'current-id', content: 'fixture' }] };
+    await chatGptRequest(env, { requestId: 'one', payload });
+    await chatGptRequest(env, { requestId: 'two', payload });
+    await chatGptRequest(env, { requestId: 'three', payload: 'ignored' });
+    assert.equal(env.storage.total, 1);
   });
 
   it('ignores old speculative ticks regardless of delay or delivery order', async () => {
@@ -801,5 +841,18 @@ describe('request-only ChatGPT counting', () => {
       }, sender);
     }
     assert.equal(env.storage.total, 3);
+  });
+});
+
+describe('restore integrity', () => {
+  it('rejects invalid replacements in the worker without touching storage or badge', async () => {
+    const initialStorage = { byDate: { '2026-01-01': 7 }, total: 7 };
+    const env = loadBackground({ initialStorage });
+    for (const payload of [{ data: { byDate: [] } }, { byDate: { bad: 9 } }, { schemaVersion: 4, byDate: {} }]) {
+      const result = await sendMessage(env, { type: 'importData', payload });
+      assert.equal(result.ok, false);
+      assert.deepEqual(env.storage, initialStorage);
+      assert.equal(env.badge.text, undefined);
+    }
   });
 });

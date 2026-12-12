@@ -23,6 +23,7 @@ const {
   siteConfigForHost,
   sumCounts,
   todayKey,
+  validateBackup,
 } = GptAndMeSharedApi;
 const DEDUPE_MS = 2000;
 const EVENT_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -387,7 +388,7 @@ function buildExportPayload(data, exportedAt = new Date().toISOString()) {
 }
 
 async function importData(payload) {
-  const source = isObject(payload?.data) ? payload.data : payload;
+  const source = validateBackup(payload);
   const data = normalizeStoredData({
     ...source,
     extensionVersion: extensionVersion() || source?.extensionVersion,
@@ -721,11 +722,13 @@ function modelFromChatGptPayload(payload = {}) {
 }
 
 function chatGptNetworkEventId(payload, details) {
-  const messages = Array.isArray(payload?.messages) ? payload.messages : [payload?.message];
-  const userMessage = [...messages].reverse().find(message =>
-    (message?.author?.role || message?.role) === 'user' && message.id
-  );
-  if (userMessage) return safeOpaqueId(`message:${safeOpaqueId(userMessage.id)}`);
+  const messages = Array.isArray(payload.messages) ? payload.messages : [payload.message];
+  const input = Array.isArray(payload.input) ? payload.input.at(-1) : payload.input;
+  const isUser = message => (message?.author?.role || message?.role) === 'user';
+  // Only the latest user turn can identify this send. Older IDs belong to history.
+  const userMessage = messages.findLast(isUser) || (isUser(input) ? input : null);
+  const id = typeof userMessage?.id === 'string' ? userMessage.id.trim() : '';
+  if (id && !UNSAFE_OBJECT_KEYS.has(id)) return safeOpaqueId(`message:${safeOpaqueId(id)}`);
   return details.requestId ? safeOpaqueId(`request:${safeOpaqueId(details.requestId)}`) : '';
 }
 

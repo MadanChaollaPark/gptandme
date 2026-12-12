@@ -80,3 +80,25 @@ describe('focused prompt counter', () => {
     assert.equal(harness.document.getElementById('lastCounted').textContent, 'Never');
   });
 });
+
+it('keeps the newest counts, setting and diagnostics when storage reads finish out of order', () => {
+  const pendingReads = [];
+  const today = todayKey();
+  const harness = createPopupScriptHarness({ byDate: { [today]: 2 } }, { pendingReads });
+  harness.fireDOMContentLoaded();
+  harness.emitStorageChange({
+    byDate: { [today]: 3 },
+    lastCountedAt: new Date().toISOString(),
+    lastCountReason: 'chatgpt-network',
+    showPageCounter: false,
+  });
+  assert.equal(pendingReads.length, 2);
+  pendingReads.pop()();
+  pendingReads.pop()();
+  assert.equal(harness.document.getElementById('today').textContent, '3');
+  assert.equal(harness.document.getElementById('lastReason').textContent, 'Network');
+  assert.equal(harness.document.getElementById('pageCounterToggle').checked, false);
+  harness.emitStorageChange({ lastSeenAt: new Date().toISOString() });
+  assert.equal(pendingReads.length, 0);
+  assert.equal(harness.runtimeMessages.some(m => m.type === 'getStatus'), false);
+});

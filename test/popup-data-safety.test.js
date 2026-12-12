@@ -164,3 +164,54 @@ describe('destructive reset safeguards', () => {
     assert.equal(harness.document.getElementById('importStatus').getAttribute('data-state'), 'error');
   });
 });
+
+describe('restore validation', () => {
+  it('rejects malformed history before confirmation or replacement', async () => {
+    const harness = createPopupScriptHarness();
+    harness.fireDOMContentLoaded();
+    for (const payload of [
+      { total: 9 }, { byDate: [] }, { data: null, byDate: {} },
+      { data: { byDate: { '2026-02-29': 1 } } },
+      { byDate: { '2026-02-03': -1 } }, { byDate: { '2026-02-03': true } },
+      { byDate: { '2026-02-03': 1.1 } }, { byDate: {}, total: 12 },
+      { byDate: { '2026-02-03': Number.MAX_SAFE_INTEGER, '2026-02-04': 1 } },
+      { byDate: {}, sessions: [] }, { byDate: {}, byModel: null },
+      { byDate: {}, byModel: { '2026-02-03': { gpt: 2 } } },
+      { byDate: { '2026-02-03': 1 }, byProviderModel: { '2026-02-03': { claude: [] } } },
+      { byDate: { '2026-02-03': 1 }, byModel: { '2026-02-03': { a: 1, b: 1 } } },
+      { byDate: {}, byHour: { '2026-02-03-25': 1 } },
+      { schemaVersion: true, data: { byDate: {} } },
+      { storageSchemaVersion: 4, data: { byDate: {} } },
+      { data: { storageSchemaVersion: 4, byDate: {} } },
+    ]) {
+      await harness.selectFile('restoreJsonInput', JSON.stringify(payload));
+      assert.equal(harness.confirmationMessages.length, 0, JSON.stringify(payload));
+      assert.equal(harness.document.getElementById('importStatus').getAttribute('data-state'), 'error');
+    }
+    assert.equal(harness.runtimeMessages.some(m => m.type === 'importData'), false);
+  });
+
+  it('rejects provider counts that together exceed a model total but allows partial v2 attribution', () => {
+    const date = '2026-02-03';
+    const data = {
+      byDate: { [date]: 3 },
+      byModel: { [date]: { a: 1, b: 1 } },
+      byProviderModel: { [date]: { claude: { a: 1 }, chatgpt: { a: 1 } } },
+    };
+    const parse = () => parseJsonBackup(JSON.stringify({ schemaVersion: 2, data }));
+    assert.throws(parse, /byProviderModel/);
+    data.byProviderModel[date].chatgpt = { unknown: 1 };
+    assert.deepEqual(parse().data, data);
+  });
+
+  it('accepts raw legacy counts, wrapped v1 data, and a complete empty v3 backup', () => {
+    for (const payload of [
+      { byDate: { '2026-01-01': '4' } },
+      { schemaVersion: 1, data: { byDate: { '2026-01-01': 2 } } },
+      { schemaVersion: 2, data: { byDate: { '2026-01-01': 4 }, byModel: { '2026-01-01': { a: 1 } } } },
+      { schemaVersion: 3, data: { byDate: {}, total: 0, storageSchemaVersion: 3 } },
+    ]) {
+      assert.deepEqual(parseJsonBackup(JSON.stringify(payload)).data, payload.data || payload);
+    }
+  });
+});
